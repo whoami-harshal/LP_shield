@@ -112,4 +112,46 @@ contract ScriptsTest is Test, LPShieldActions {
         assertEq(hook.getPoolConfig(key.toId()).imbalanceMult, 0);
         assertTrue(hook.isPoolCreator(address(this)));
     }
+
+    // ------------------------------------------------------------- mainnet helpers (step 9)
+
+    /// 1 kHYPE = 1.02898 WHYPE -> tick ~ +285 when kHYPE sorts first, ~ -286 when it sorts second.
+    function test_wadPriceEncodingBothOrders() public pure {
+        address lo = address(0x1000);
+        address hi = address(0x2000);
+        uint256 price = 1_028_979_752_514_404_224;
+        assertApproxEqAbs(TickMath.getTickAtSqrtPrice(_sqrtPriceX96Wad(lo, hi, price)), 285, 1);
+        assertApproxEqAbs(TickMath.getTickAtSqrtPrice(_sqrtPriceX96Wad(hi, lo, price)), -286, 1);
+        // 1.0 exactly -> tick 0 either way
+        assertEq(TickMath.getTickAtSqrtPrice(_sqrtPriceX96Wad(lo, hi, 1e18)), 0);
+    }
+
+    /// Real-funds path: concentrated range, approvals limited to amount+1% and expiring in 1 hour.
+    function test_exactApprovalsAndConcentratedRange() public {
+        (MockERC20 a, MockERC20 b) = _deployMockTokens(address(this), 1000 ether);
+        LPShieldHook hook = _deployHook(pm, address(this));
+        PoolKey memory key = _poolKey(address(hook), address(a), address(b), 10);
+        _createPool(
+            pm,
+            hook,
+            key,
+            _defaultConfig(new NullPriceSource()),
+            address(this),
+            _sqrtPriceX96Wad(address(a), address(b), 1.03e18)
+        );
+        (, int24 tick,,) = pm.getSlot0(key.toId());
+        int24 lower = (tick / 10) * 10 - 200;
+        int24 upper = (tick / 10) * 10 + 200;
+
+        (uint256 tokenId, uint128 liq) =
+            _addLiquidityExact(pm, posm, permit2, key, lower, upper, 10 ether, 10 ether, address(this));
+        assertGt(liq, 0);
+        assertEq(posm.getPositionLiquidity(tokenId), liq);
+
+        address t0 = Currency.unwrap(key.currency0);
+        (uint160 amt, uint48 exp,) = permit2.allowance(address(this), t0, address(posm));
+        assertLe(amt, 10.1 ether, "permit2 allowance must not exceed amount + 1%");
+        assertEq(exp, block.timestamp + 1 hours, "permit2 allowance must expire in 1 hour");
+        assertLe(MockERC20(t0).allowance(address(this), address(permit2)), 10.1 ether);
+    }
 }

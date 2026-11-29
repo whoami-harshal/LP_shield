@@ -6,6 +6,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {LPShieldHook} from "../src/LPShieldHook.sol";
 import {NullPriceSource} from "../src/oracles/NullPriceSource.sol";
 import {LPShieldScript} from "./base/LPShieldScript.sol";
+import {MainnetPoolConfig} from "./mainnet/MainnetPoolConfig.sol";
 
 /// @notice Step 2: deploy LPShieldHook at a mined address (v4 needs permission bits in the address),
 ///         plus the NullPriceSource used by v1 pool configs.
@@ -18,8 +19,11 @@ contract DeployHook is LPShieldScript {
     }
 
     function run() external {
-        _setUp();
+        _setUp(true);
         IPoolManager pm = IPoolManager(_envContract("POOL_MANAGER"));
+        if (block.chainid == ELYSIUM_MAINNET) {
+            require(address(pm) == MainnetPoolConfig.POOL_MANAGER, "mainnet: POOL_MANAGER must be the official one");
+        }
         require(CREATE2_DEPLOYER.code.length > 0, "CREATE2 deployer 0x4e59...956C missing on this chain");
         address owner = vm.envOr("HOOK_OWNER", deployer);
 

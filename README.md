@@ -1,12 +1,101 @@
 # LP Shield
 
-Uniswap v4 dynamic-fee hook for Elysium (Arbitrum Orbit L2, HYPE gas).
+**A Uniswap v4 dynamic-fee hook for [Elysium](https://elysium.kinetiq.xyz/docs)** (Kinetiq's Arbitrum Orbit
+L2 on Hyperliquid; gas token HYPE). It raises the swap fee when trading looks toxic (fast, volatile price
+moves) and keeps it at a base level when the market is calm, so liquidity providers lose less to
+arbitrage.
 
-> ⚠️ Work in progress. **Not audited.** Do not use with real funds.
+> ## ⚠️ Not audited. Experimental.
+> This code has **not** been reviewed by an external auditor. It has an internal security review
+> (`docs/SECURITY_REVIEW.md`) and a large test suite, but that does not make it safe. **Don't put money
+> into an LP Shield pool that you can't afford to lose.** Not financial advice.
 
+## Honest status
+
+| | |
+|---|---|
+| v1 hook (pool data only) | ✅ built, 100+ tests (unit, fuzz, invariant), internal security review |
+| Backtest | ⚠️ v1 beats a static 0.30% fee, **but a plain static fee at its average level (~0.50%) does as well or better**. See `docs/BACKTEST_V1.md` |
+| Testnet | Uniswap v4 isn't officially on Elysium testnet. Scripts rehearsed on local chains and on a fork of mainnet |
+| Mainnet | **Proposal only**: one small kHYPE/WHYPE pilot pool, waiting for approval (`docs/MAINNET_PILOT.md`) |
+| v2 (HyperCore price anchor) | Planned. This is where the real edge should come from: it charges arbitrage swaps specifically |
+
+## How it works (one paragraph)
+
+Every swap moves the pool's price. The hook keeps two running numbers per pool: **volatility** (how fast
+the price has been moving) and **imbalance** (which way). Both fade away with time. Before each swap it
+sets the fee to `baseFee + volMult × volatility (± imbalance)`, clamped to `[minFee, maxFee]`, and emits
+`FeeCharged(poolId, fee, zeroForOne, reasonCode)`. Rules it never breaks:
+- it never makes a swap revert;
+- it never holds tokens;
+- fees always stay inside the pool's bounds;
+- no swap can make a later swap cheaper, only time can (security fix M-1).
+
+## Repository
+
+| Path | What |
+|---|---|
+| `src/LPShieldHook.sol` | The hook |
+| `src/LPShieldConfig.sol`, `src/libraries/PoolConfigLibrary.sol` | Owner-set per-pool config, validation |
+| `src/libraries/FeeMath.sol` | The fee maths (pure, never reverts) |
+| `src/interfaces/IPriceSource.sol`, `src/oracles/` | Price-source interface (v1 uses `NullPriceSource`) |
+| `test/` | Unit, fuzz, invariant, security, gas, script and Python-parity tests |
+| `script/` | Deploy scripts: `00`–`05` testnet, `10`–`11` mainnet pilot, `TestnetE2E` rehearsal |
+| `backtest/` | Python simulation (same fee maths as Solidity, parity-tested) |
+| `dashboard/index.html` | Live dashboard (reads events straight from the chain) |
+| `docs/` | `TEST_REPORT`, `SECURITY_REVIEW`, `BACKTEST_V1`, `DEPLOY`, `MAINNET_PILOT` |
+
+## Quick start
+
+Needs: [Foundry](https://book.getfoundry.sh) and Git; Python 3.10+ for the backtest.
+
+```powershell
+git clone --recursive https://github.com/whoami-harshal/LP_shield.git
 ```
+```powershell
 forge build
-forge test -vvv
+```
+```powershell
+forge test
 ```
 
-See `CLAUDE.md` for project rules and `LP-Shield-Short-Prompts.md` for the build plan.
+Deploying: `docs/DEPLOY.md` (testnet) and `docs/MAINNET_PILOT.md` (mainnet). Mainnet transactions are
+blocked unless `CONFIRM_MAINNET=yes` is set.
+
+## Dashboard
+
+`dashboard/index.html` shows:
+- the current fee in both directions;
+- fee per swap over time;
+- why each fee was set (reason codes);
+- fees earned and the extra earned above the base fee;
+- recent swaps;
+- the backtest chart.
+
+It talks to the chain directly from your browser; there's no backend.
+
+Serve the repo folder (so the backtest image loads):
+```powershell
+python -m http.server 8080
+```
+Then open `http://localhost:8080/dashboard/` and fill in **Settings**: RPC, PoolManager, hook address,
+pool id and start block. Or pass them in the URL:
+`?rpc=...&hook=0x...&pool=0x...&from=<pool creation block>`.
+
+## Fees and reason codes
+
+Fees are in **pips**: `100` = 0.01%, `3000` = 0.30%. Reason codes in `FeeCharged`:
+
+| Code | Meaning |
+|---|---|
+| 0 | Base fee (calm) |
+| 1 | Raised by volatility |
+| 2 | Imbalance premium (swap follows recent one-sided flow) |
+| 3 | Imbalance discount (swap rebalances; never below base) |
+| 4 | Capped at `maxFee` |
+| 5 | Raised to `minFee` |
+| 6 | Pool switched off by owner (flat base fee) |
+
+## License
+
+MIT. See the SPDX headers.

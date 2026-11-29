@@ -17,22 +17,37 @@ abstract contract LPShieldScript is Script, LPShieldActions {
     uint256 internal pk;
     address internal deployer;
 
-    /// Call first in every run().
+    /// Call first in every run() of a testnet-only script (mock tokens, test router, E2E).
     function _setUp() internal {
-        // Mainnet is allowed ONLY as a fork simulation (nothing is sent). Real mainnet transactions
-        // are step 9 and will need CONFIRM_MAINNET=yes.
-        bool mainnetRehearsal = block.chainid == ELYSIUM_MAINNET && !_isBroadcast();
-        require(
-            block.chainid == ELYSIUM_TESTNET || block.chainid == LOCAL_ANVIL || mainnetRehearsal,
-            block.chainid == ELYSIUM_MAINNET
-                ? "Mainnet: simulation only (no --broadcast). Real mainnet deploys are step 9."
-                : "Testnet scripts only: expected Elysium testnet (99801) or local anvil (31337)"
-        );
+        _setUp(false);
+    }
+
+    /// Call first in every run(). Chain rules:
+    /// - Elysium testnet (99801) and local anvil (31337): always allowed.
+    /// - Elysium mainnet (99901): simulations always allowed (nothing is sent). Real transactions
+    ///   (--broadcast) only if this script is mainnet-capable AND the env has CONFIRM_MAINNET=yes.
+    /// - Anything else: refused.
+    function _setUp(bool mainnetCapable) internal {
+        if (block.chainid == ELYSIUM_MAINNET) {
+            if (_isBroadcast()) {
+                require(mainnetCapable, "This script is testnet-only and can't broadcast on mainnet.");
+                require(
+                    keccak256(bytes(vm.envOr("CONFIRM_MAINNET", string("")))) == keccak256("yes"),
+                    "MAINNET BROADCAST BLOCKED: set CONFIRM_MAINNET=yes to send real transactions."
+                );
+            }
+        } else {
+            require(
+                block.chainid == ELYSIUM_TESTNET || block.chainid == LOCAL_ANVIL,
+                "Unknown chain: expected Elysium testnet (99801), Elysium mainnet (99901) or local anvil (31337)"
+            );
+        }
         pk = vm.envUint("PRIVATE_KEY");
         deployer = vm.addr(pk);
         console2.log("chain id :", block.chainid);
         console2.log("deployer :", deployer);
         console2.log("mode     :", _isBroadcast() ? "BROADCAST (real transactions)" : "simulation only");
+        if (block.chainid == ELYSIUM_MAINNET) console2.log("network  : ELYSIUM MAINNET - real funds");
     }
 
     /// An address from the environment that must already have code on this chain.

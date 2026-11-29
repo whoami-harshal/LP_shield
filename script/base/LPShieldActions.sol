@@ -19,6 +19,7 @@ import {HookMiner} from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import {LPShieldHook} from "../../src/LPShieldHook.sol";
@@ -79,12 +80,20 @@ abstract contract LPShieldActions {
     // ------------------------------------------------------------------ pool
 
     function _poolKey(address hook, address tokenA, address tokenB) internal pure returns (PoolKey memory key) {
+        return _poolKey(hook, tokenA, tokenB, TICK_SPACING);
+    }
+
+    function _poolKey(address hook, address tokenA, address tokenB, int24 tickSpacing)
+        internal
+        pure
+        returns (PoolKey memory key)
+    {
         (address t0, address t1) = tokenA < tokenB ? (tokenA, tokenB) : (tokenB, tokenA);
         key = PoolKey({
             currency0: Currency.wrap(t0),
             currency1: Currency.wrap(t1),
             fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
-            tickSpacing: TICK_SPACING,
+            tickSpacing: tickSpacing,
             hooks: IHooks(hook)
         });
     }
@@ -93,6 +102,17 @@ abstract contract LPShieldActions {
     function _sqrtPriceX96(address hype, address usd, uint256 priceUsd) internal pure returns (uint160) {
         // v4 price = amount of token1 per token0
         uint256 ratioX192 = hype < usd ? priceUsd << 192 : (uint256(1) << 192) / priceUsd;
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint160(Math.sqrt(ratioX192));
+    }
+
+    /// sqrtPriceX96 for "1 base = priceWad/1e18 quote" (both tokens 18 decimals), whichever sorts first.
+    /// e.g. base = kHYPE, quote = WHYPE, priceWad = 1.02898e18.
+    function _sqrtPriceX96Wad(address base, address quote, uint256 priceWad) internal pure returns (uint160) {
+        require(priceWad > 0 && priceWad < 1e30, "price out of range");
+        uint256 ratioX192 = base < quote
+            ? Math.mulDiv(priceWad, uint256(1) << 192, 1e18)  // price of token0 (base) in token1
+            : Math.mulDiv(1e18, uint256(1) << 192, priceWad); // token0 is the quote: invert
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint160(Math.sqrt(ratioX192));
     }
@@ -130,8 +150,8 @@ abstract contract LPShieldActions {
 
     // ------------------------------------------------------------------ liquidity
 
-    /// Full-range position through the official PositionManager (Permit2 approvals).
-    /// Returns the position NFT id and the liquidity added.
+    /// Full-range position through the official PositionManager, with unlimited Permit2 approvals.
+    /// TESTNET ONLY (mock tokens). Returns the position NFT id and the liquidity added.
     function _addLiquidity(
         IPoolManager pm,
         IPositionManager posm,
@@ -141,26 +161,72 @@ abstract contract LPShieldActions {
         uint256 amount1,
         address recipient
     ) internal returns (uint256 tokenId, uint128 liquidity) {
-        _approveViaPermit2(Currency.unwrap(key.currency0), permit2, address(posm));
-        _approveViaPermit2(Currency.unwrap(key.currency1), permit2, address(posm));
+        _approveViaPermit2(Currency.unwrap(key.currency0), permit2, address(posm), type(uint160).max, type(uint48).max);
+        _approveViaPermit2(Currency.unwrap(key.currency1), permit2, address(posm), type(uint160).max, type(uint48).max);
+        return _mintPosition(
+            pm,
+            posm,
+            key,
+            TickMath.minUsableTick(key.tickSpacing),
+            TickMath.maxUsableTick(key.tickSpacing),
+            amount0,
+            amount1,
+            recipient
+        );
+    }
 
-        int24 lower = TickMath.minUsableTick(key.tickSpacing);
-        int24 upper = TickMath.maxUsableTick(key.tickSpacing);
+    /// Position in [lower, upper] with EXACT approvals that expire in 1 hour (for real funds).
+    function _addLiquidityExact(
+        IPoolManager pm,
+        IPositionManager posm,
+        IAllowanceTransfer permit2,
+        PoolKey memory key,
+        int24 lower,
+        int24 upper,
+        uint256 amount0,
+        uint256 amount1,
+        address recipient
+    ) internal returns (uint256 tokenId, uint128 liquidity) {
+        uint48 expiry = uint48(block.timestamp + 1 hours);
+        _approveViaPermit2(
+            Currency.unwrap(key.currency0), permit2, address(posm), SafeCast.toUint160(_withSlippage(amount0)), expiry
+        );
+        _approveViaPermit2(
+            Currency.unwrap(key.currency1), permit2, address(posm), SafeCast.toUint160(_withSlippage(amount1)), expiry
+        );
+        return _mintPosition(pm, posm, key, lower, upper, amount0, amount1, recipient);
+    }
+
+    /// amountMax = requested + 1% (slippage guard)
+    function _withSlippage(uint256 amount) internal pure returns (uint256) {
+        return amount * 101 / 100;
+    }
+
+    function _mintPosition(
+        IPoolManager pm,
+        IPositionManager posm,
+        PoolKey memory key,
+        int24 lower,
+        int24 upper,
+        uint256 amount0,
+        uint256 amount1,
+        address recipient
+    ) internal returns (uint256 tokenId, uint128 liquidity) {
         (uint160 sqrtP,,,) = pm.getSlot0(key.toId());
         liquidity = LiquidityAmounts.getLiquidityForAmounts(
             sqrtP, TickMath.getSqrtPriceAtTick(lower), TickMath.getSqrtPriceAtTick(upper), amount0, amount1
         );
+        require(liquidity > 0, "zero liquidity: check amounts / range");
 
         bytes memory actions = abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR));
         bytes[] memory params = new bytes[](2);
-        // amountMax = requested + 1% (slippage guard)
         params[0] = abi.encode(
             key,
             lower,
             upper,
             uint256(liquidity),
-            SafeCast.toUint128(amount0 * 101 / 100),
-            SafeCast.toUint128(amount1 * 101 / 100),
+            SafeCast.toUint128(_withSlippage(amount0)),
+            SafeCast.toUint128(_withSlippage(amount1)),
             recipient,
             bytes("")
         );
@@ -170,9 +236,15 @@ abstract contract LPShieldActions {
         posm.modifyLiquidities(abi.encode(actions, params), block.timestamp + 600);
     }
 
-    function _approveViaPermit2(address token, IAllowanceTransfer permit2, address spender) internal {
-        MockERC20(token).approve(address(permit2), type(uint256).max);
-        permit2.approve(token, spender, type(uint160).max, type(uint48).max);
+    function _approveViaPermit2(
+        address token,
+        IAllowanceTransfer permit2,
+        address spender,
+        uint160 amount,
+        uint48 expiration
+    ) internal {
+        IERC20(token).approve(address(permit2), amount);
+        permit2.approve(token, spender, amount, expiration);
     }
 
     // ------------------------------------------------------------------ swaps

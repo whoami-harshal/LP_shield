@@ -1,5 +1,7 @@
 # LP Shield — Deploying to Elysium testnet (step 8)
 
+Mainnet pilot: see `docs/MAINNET_PILOT.md`. This page covers testnet.
+
 Testnet only. The scripts **refuse to send transactions** on any chain except Elysium testnet
 (`99801`) and local anvil (`31337`). On Elysium **mainnet** (`99901`) they only run as a fork
 simulation (nothing is sent). Real mainnet deploys are step 9, behind `CONFIRM_MAINNET=yes`.
