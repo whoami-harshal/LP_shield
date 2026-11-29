@@ -1,0 +1,21 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Foundry
+out/
+cache/
+broadcast/
+
+# Python backtest
+backtest/.venv/
+backtest/out/
+__pycache__/
+*.pyc
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
