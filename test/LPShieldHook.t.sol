@@ -16,7 +16,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {LPShieldHook} from "../src/LPShieldHook.sol";
 import {PoolConfig, PoolConfigLibrary} from "../src/libraries/PoolConfigLibrary.sol";
 import {FeeMath, FeeState} from "../src/libraries/FeeMath.sol";
-import {DeployHook} from "../script/DeployHook.s.sol";
+import {DeployHook} from "../script/02_DeployHook.s.sol";
 import {HookTestBase} from "./utils/HookTestBase.sol";
 
 contract LPShieldHookTest is HookTestBase {
