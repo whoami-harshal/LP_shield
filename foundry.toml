@@ -33,6 +33,9 @@ int_types = "long"
 
 [rpc_endpoints]
 elysium = "${RPC}"
+# Official public endpoints (elysium.kinetiq.xyz/docs/connecting-to-elysium). Shared and rate-limited.
+elysium_testnet = "https://testnet-rpc.elysium.kinetiq.xyz"
+elysium_mainnet = "https://rpc.elysium.kinetiq.xyz"
 
 # See .env.example for the variables used by scripts.
 

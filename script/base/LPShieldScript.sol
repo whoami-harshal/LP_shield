@@ -9,6 +9,7 @@ import {LPShieldActions} from "./LPShieldActions.sol";
 ///         deployments/<chainId>.json file so each step can find what earlier steps deployed.
 abstract contract LPShieldScript is Script, LPShieldActions {
     uint256 internal constant ELYSIUM_TESTNET = 99801;
+    uint256 internal constant ELYSIUM_MAINNET = 99901;
     uint256 internal constant LOCAL_ANVIL = 31337;
 
     string[5] internal keys = ["hook", "mHYPE", "mUSD", "swapRouter", "nullPriceSource"];
@@ -18,9 +19,14 @@ abstract contract LPShieldScript is Script, LPShieldActions {
 
     /// Call first in every run().
     function _setUp() internal {
+        // Mainnet is allowed ONLY as a fork simulation (nothing is sent). Real mainnet transactions
+        // are step 9 and will need CONFIRM_MAINNET=yes.
+        bool mainnetRehearsal = block.chainid == ELYSIUM_MAINNET && !_isBroadcast();
         require(
-            block.chainid == ELYSIUM_TESTNET || block.chainid == LOCAL_ANVIL,
-            "Testnet scripts only: expected Elysium testnet (99801) or local anvil (31337)"
+            block.chainid == ELYSIUM_TESTNET || block.chainid == LOCAL_ANVIL || mainnetRehearsal,
+            block.chainid == ELYSIUM_MAINNET
+                ? "Mainnet: simulation only (no --broadcast). Real mainnet deploys are step 9."
+                : "Testnet scripts only: expected Elysium testnet (99801) or local anvil (31337)"
         );
         pk = vm.envUint("PRIVATE_KEY");
         deployer = vm.addr(pk);
