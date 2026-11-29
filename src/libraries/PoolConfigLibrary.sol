@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
+import {IPriceSource} from "../interfaces/IPriceSource.sol";
+
+/// @notice Per-pool settings for LP Shield. All fees are in pips (1e-6): 3000 = 0.30%.
+/// @dev Packs into 2 storage slots.
+struct PoolConfig {
+    /// Lowest fee the pool can ever charge (e.g. for rebalancing swaps).
+    uint24 minFee;
+    /// Fee when the market is calm.
+    uint24 baseFee;
+    /// Highest fee the pool can ever charge.
+    uint24 maxFee;
+    /// How strongly volatility raises the fee (pips added per unit of volatility; units fixed in FeeMath).
+    uint32 volMult;
+    /// How strongly one-sided flow changes the fee (pips per unit of imbalance; units fixed in FeeMath).
+    uint32 imbalanceMult;
+    /// EMA smoothing weight in basis points (1..10000). Higher = reacts faster.
+    uint16 emaAlphaBps;
+    /// Reference price oracle. Use NullPriceSource for "none".
+    IPriceSource priceSource;
+    /// Master switch. When false the pool is treated as unconfigured.
+    bool enabled;
+}
+
+/// @title PoolConfigLibrary
+/// @notice Validation rules for PoolConfig, kept pure so they are easy to test.
+library PoolConfigLibrary {
+    uint16 internal constant BPS = 10_000;
+    /// @dev Upper bound on the multipliers, so later fee math has lots of overflow headroom.
+    uint32 internal constant MAX_MULT = 1_000_000;
+
+    error FeeOrderInvalid(uint24 minFee, uint24 baseFee, uint24 maxFee);
+    error MaxFeeTooHigh(uint24 maxFee);
+    error EmaAlphaInvalid(uint16 emaAlphaBps);
+    error MultiplierTooHigh(uint32 volMult, uint32 imbalanceMult);
+    error PriceSourceInvalid(address priceSource);
+
+    /// @notice Reverts with a clear error if `cfg` is not safe to use. Admin-path only, never called on swaps.
+    function validate(PoolConfig memory cfg) internal pure {
+        if (!(cfg.minFee <= cfg.baseFee && cfg.baseFee <= cfg.maxFee)) {
+            revert FeeOrderInvalid(cfg.minFee, cfg.baseFee, cfg.maxFee);
+        }
+        if (cfg.maxFee > LPFeeLibrary.MAX_LP_FEE) revert MaxFeeTooHigh(cfg.maxFee);
+        if (cfg.emaAlphaBps == 0 || cfg.emaAlphaBps > BPS) revert EmaAlphaInvalid(cfg.emaAlphaBps);
+        if (cfg.volMult > MAX_MULT || cfg.imbalanceMult > MAX_MULT) {
+            revert MultiplierTooHigh(cfg.volMult, cfg.imbalanceMult);
+        }
+        if (address(cfg.priceSource) == address(0)) revert PriceSourceInvalid(address(0));
+    }
+}
