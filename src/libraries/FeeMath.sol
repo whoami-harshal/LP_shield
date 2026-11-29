@@ -79,6 +79,7 @@ library FeeMath {
         vol = (uint256(s.vol) * f) / ONE;
         int256 i = s.imb;
         uint256 mag = (_abs(i) * f) / ONE;
+        // forge-lint: disable-next-line(unsafe-typecast) -- mag <= |int96| < 2^95, fits int256
         imb = i < 0 ? -int256(mag) : int256(mag);
     }
 
@@ -97,8 +98,10 @@ library FeeMath {
         uint256 weighted = (_abs(move) * PRECISION * a) / BPS;
 
         vol += weighted;
+        // forge-lint: disable-next-line(unsafe-typecast) -- weighted < 2^21 * 1e6, fits int256
         imb = move < 0 ? imb - int256(weighted) : imb + int256(weighted);
 
+        // forge-lint: disable-next-line(unsafe-typecast) -- guarded by the max check on this line
         next.vol = vol > type(uint96).max ? type(uint96).max : uint96(vol);
         next.imb = _toInt96Sat(imb);
         next.lastTick = newTick;
@@ -143,6 +146,7 @@ library FeeMath {
             f = cfg.maxFee;
             reason = REASON_CAPPED_MAX;
         }
+        // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, which is a uint24
         fee = uint24(f); // f <= maxFee (a uint24)
     }
 
@@ -154,16 +158,19 @@ library FeeMath {
 
     function _abs(int256 x) private pure returns (uint256) {
         // Inputs here are always well inside int256 range (from int96 / tick math).
+        // forge-lint: disable-next-line(unsafe-typecast) -- x comes from int96/tick math, never type(int256).min
         return x < 0 ? uint256(-x) : uint256(x);
     }
 
     function _toUint40(uint256 x) private pure returns (uint40) {
+        // forge-lint: disable-next-line(unsafe-typecast) -- guarded by the max check on this line
         return x > type(uint40).max ? type(uint40).max : uint40(x);
     }
 
     function _toInt96Sat(int256 x) private pure returns (int96) {
         if (x > type(int96).max) return type(int96).max;
         if (x < -int256(type(int96).max)) return -type(int96).max;
+        // forge-lint: disable-next-line(unsafe-typecast) -- range checked just above
         return int96(x);
     }
 }

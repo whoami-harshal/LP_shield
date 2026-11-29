@@ -35,3 +35,7 @@ int_types = "long"
 elysium = "${RPC}"
 
 # See .env.example for the variables used by scripts.
+
+[lint]
+# Tests cast fuzz inputs on purpose; keep the lint strict for src/ only.
+ignore = ["test/**/*.sol"]
