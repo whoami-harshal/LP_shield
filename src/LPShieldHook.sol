@@ -13,7 +13,7 @@ import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/type
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 import {LPShieldConfig} from "./LPShieldConfig.sol";
-import {PoolConfig} from "./libraries/PoolConfigLibrary.sol";
+import {PoolConfig, PoolConfigLibrary} from "./libraries/PoolConfigLibrary.sol";
 import {FeeMath, FeeState} from "./libraries/FeeMath.sol";
 
 /// @title LPShieldHook
@@ -145,7 +145,7 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
             // Switched off: flat base fee (validated to sit inside [minFee, maxFee]).
             (fee, reason) = (cfg.baseFee, REASON_DISABLED);
         }
-        // Belt and braces: PoolManager reverts on fees above 100%, so never return one.
-        if (fee > LPFeeLibrary.MAX_LP_FEE) fee = LPFeeLibrary.MAX_LP_FEE;
+        // Belt and braces: never return a fee v4 would reject (>100%) or that blocks exact-output swaps (=100%).
+        if (fee > PoolConfigLibrary.MAX_FEE) fee = PoolConfigLibrary.MAX_FEE;
     }
 }

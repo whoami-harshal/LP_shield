@@ -97,9 +97,9 @@ contract LPShieldConfigTest is Test {
         c.maxFee = 0; // flat zero-fee pool is allowed
         c.emaAlphaBps = 1;
         _set(c);
-        c.minFee = uint24(LPFeeLibrary.MAX_LP_FEE);
-        c.baseFee = uint24(LPFeeLibrary.MAX_LP_FEE);
-        c.maxFee = uint24(LPFeeLibrary.MAX_LP_FEE);
+        c.minFee = PoolConfigLibrary.MAX_FEE;
+        c.baseFee = PoolConfigLibrary.MAX_FEE;
+        c.maxFee = PoolConfigLibrary.MAX_FEE;
         c.emaAlphaBps = 10_000;
         c.volMult = PoolConfigLibrary.MAX_MULT;
         c.imbalanceMult = PoolConfigLibrary.MAX_MULT;
@@ -153,9 +153,9 @@ contract LPShieldConfigTest is Test {
         cfgContract.setPoolConfig(POOL, c);
     }
 
-    function test_revert_maxAboveV4Limit() public {
+    function test_revert_maxFeeAtOrAbove100pct() public {
         PoolConfig memory c = _valid();
-        c.maxFee = uint24(LPFeeLibrary.MAX_LP_FEE) + 1;
+        c.maxFee = PoolConfigLibrary.MAX_FEE + 1;
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(PoolConfigLibrary.MaxFeeTooHigh.selector, c.maxFee));
         cfgContract.setPoolConfig(POOL, c);
@@ -233,7 +233,7 @@ contract LPShieldConfigTest is Test {
         bool enabled
     ) public {
         PoolConfig memory c = PoolConfig(minFee, baseFee, maxFee, volMult, imbalanceMult, emaAlphaBps, nullSrc, enabled);
-        bool shouldPass = minFee <= baseFee && baseFee <= maxFee && maxFee <= LPFeeLibrary.MAX_LP_FEE
+        bool shouldPass = minFee <= baseFee && baseFee <= maxFee && maxFee <= PoolConfigLibrary.MAX_FEE
             && emaAlphaBps >= 1 && emaAlphaBps <= 10_000 && volMult <= PoolConfigLibrary.MAX_MULT
             && imbalanceMult <= PoolConfigLibrary.MAX_MULT;
 
@@ -246,7 +246,7 @@ contract LPShieldConfigTest is Test {
 
     /// Valid fee triples (bounded into range) are always accepted.
     function testFuzz_validFeesAccepted(uint24 a, uint24 b, uint24 c) public {
-        uint24 maxFee = uint24(bound(c, 0, LPFeeLibrary.MAX_LP_FEE));
+        uint24 maxFee = uint24(bound(c, 0, PoolConfigLibrary.MAX_FEE));
         uint24 baseFee = uint24(bound(b, 0, maxFee));
         uint24 minFee = uint24(bound(a, 0, baseFee));
         PoolConfig memory cfg = _valid();

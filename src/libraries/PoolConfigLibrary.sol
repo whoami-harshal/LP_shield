@@ -34,6 +34,9 @@ library PoolConfigLibrary {
     uint16 internal constant BPS = 10_000;
     /// @dev Upper bound on the multipliers, so later fee math has lots of overflow headroom.
     uint32 internal constant MAX_MULT = 1_000_000;
+    /// @dev Highest allowed maxFee: just under 100%. At exactly 100% v4 rejects every exact-output
+    ///      swap (InvalidFeeForExactOut), which would break the "never revert" rule.
+    uint24 internal constant MAX_FEE = LPFeeLibrary.MAX_LP_FEE - 1;
 
     error FeeOrderInvalid(uint24 minFee, uint24 baseFee, uint24 maxFee);
     error MaxFeeTooHigh(uint24 maxFee);
@@ -46,7 +49,7 @@ library PoolConfigLibrary {
         if (!(cfg.minFee <= cfg.baseFee && cfg.baseFee <= cfg.maxFee)) {
             revert FeeOrderInvalid(cfg.minFee, cfg.baseFee, cfg.maxFee);
         }
-        if (cfg.maxFee > LPFeeLibrary.MAX_LP_FEE) revert MaxFeeTooHigh(cfg.maxFee);
+        if (cfg.maxFee > MAX_FEE) revert MaxFeeTooHigh(cfg.maxFee);
         if (cfg.emaAlphaBps == 0 || cfg.emaAlphaBps > BPS) revert EmaAlphaInvalid(cfg.emaAlphaBps);
         if (cfg.volMult > MAX_MULT || cfg.imbalanceMult > MAX_MULT) {
             revert MultiplierTooHigh(cfg.volMult, cfg.imbalanceMult);

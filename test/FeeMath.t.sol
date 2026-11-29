@@ -31,7 +31,7 @@ contract FeeMathTest is Test {
         pure
         returns (PoolConfig memory cfg)
     {
-        cfg.maxFee = uint24(bound(c, 0, LPFeeLibrary.MAX_LP_FEE));
+        cfg.maxFee = uint24(bound(c, 0, PoolConfigLibrary.MAX_FEE));
         cfg.baseFee = uint24(bound(b, 0, cfg.maxFee));
         cfg.minFee = uint24(bound(a, 0, cfg.baseFee));
         cfg.volMult = uint32(bound(vm_, 0, PoolConfigLibrary.MAX_MULT));
