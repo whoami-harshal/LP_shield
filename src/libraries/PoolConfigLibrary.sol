@@ -13,11 +13,14 @@ struct PoolConfig {
     uint24 baseFee;
     /// Highest fee the pool can ever charge.
     uint24 maxFee;
-    /// How strongly volatility raises the fee (pips added per unit of volatility; units fixed in FeeMath).
+    /// Pips added per 1 tick/second of recent price movement (see FeeMath).
+    /// Example: 1000 means a pool moving 2 ticks/s pays +2000 pips (+0.20%).
     uint32 volMult;
-    /// How strongly one-sided flow changes the fee (pips per unit of imbalance; units fixed in FeeMath).
+    /// Pips added (same-direction swap) or removed (rebalancing swap) per 1 tick/second of
+    /// net one-sided movement (see FeeMath).
     uint32 imbalanceMult;
-    /// EMA smoothing weight in basis points (1..10000). Higher = reacts faster.
+    /// Fade rate per second, in basis points (1..10000). Each idle second keeps (1 - alpha) of the
+    /// memory. Half-life ~= 6931 / emaAlphaBps seconds (e.g. 100 -> ~69s, 10 -> ~11.5min).
     uint16 emaAlphaBps;
     /// Reference price oracle. Use NullPriceSource for "none".
     IPriceSource priceSource;
