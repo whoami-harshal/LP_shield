@@ -18,6 +18,9 @@ import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {LPShieldHook} from "../../src/LPShieldHook.sol";
 import {PoolConfig, PoolConfigLibrary} from "../../src/libraries/PoolConfigLibrary.sol";
 import {IPriceSource} from "../../src/interfaces/IPriceSource.sol";
+import {FeeMath} from "../../src/libraries/FeeMath.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {MockPriceSource} from "../mocks/MockPriceSource.sol";
 
 /// @notice Random actor for invariant tests: swaps of any size/direction/type, time jumps,
 ///         and owner config changes. It never reverts itself; it records why swaps failed.
@@ -37,6 +40,7 @@ contract SwapHandler is Test {
     uint256 public unexpectedReverts; // anything we didn't classify: must stay 0
     uint256 public feeOutOfBounds; // charged fee outside [minFee, maxFee]: must stay 0
     uint256 public configChanges;
+    uint256 public anchoredSwaps; // swaps priced by the v2 anchor (reason 7)
     bytes public lastBadRevert;
 
     constructor(LPShieldHook hook_, PoolSwapTest router_, PoolKey memory key_, IPriceSource src) {
@@ -96,6 +100,14 @@ contract SwapHandler is Test {
         cfg.emaAlphaBps = uint16(bound(alpha, 1, 10_000));
         cfg.priceSource = priceSource;
         cfg.enabled = true;
+        // v2 anchor: off for 1 in 3 configs, otherwise anything valid (incl. the max).
+        uint256 r = uint256(keccak256(abi.encode(a, b, c, v, im, alpha)));
+        if (r % 3 != 0) {
+            cfg.anchorAlphaBps = r % 5 == 0
+                ? PoolConfigLibrary.MAX_ANCHOR_ALPHA_BPS
+                : uint32(bound(r >> 8, 1, PoolConfigLibrary.MAX_ANCHOR_ALPHA_BPS));
+            cfg.deadbandBps = uint16(bound(r >> 64, 0, 10_000));
+        }
         hook.setPoolConfig(id, cfg);
         configChanges++;
     }
@@ -105,6 +117,17 @@ contract SwapHandler is Test {
         cfg.enabled = !cfg.enabled;
         hook.setPoolConfig(id, cfg);
         configChanges++;
+    }
+
+    /// Move the (mock) reference price around the pool price, or break the price source.
+    function setOracle(uint256 seed) external {
+        (uint160 sqrtP,,,) = StateLibrary.getSlot0(hook.poolManager(), id);
+        uint256 p = FeeMath.poolPriceX96(sqrtP);
+        uint256 ref = p / 10_000 * (5000 + seed % 10_001); // 0.5x .. 1.5x the pool price
+        // Half the time a working source, otherwise any of the 6 modes (incl. the broken ones).
+        MockPriceSource.Mode mode =
+            (seed >> 32) % 2 == 0 ? MockPriceSource.Mode.Ok : MockPriceSource.Mode((seed >> 40) % 6);
+        MockPriceSource(address(priceSource)).set(ref, 0, mode);
     }
 
     function idle(uint256 seconds_) external {
@@ -119,7 +142,8 @@ contract SwapHandler is Test {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i; i < logs.length; i++) {
             if (logs[i].emitter == address(hook) && logs[i].topics[0] == LPShieldHook.FeeCharged.selector) {
-                (uint24 fee,,) = abi.decode(logs[i].data, (uint24, bool, uint8));
+                (uint24 fee,, uint8 reason) = abi.decode(logs[i].data, (uint24, bool, uint8));
+                if (reason == FeeMath.REASON_ANCHOR) anchoredSwaps++;
                 bool ok = cfg.enabled ? (fee >= cfg.minFee && fee <= cfg.maxFee) : fee == cfg.baseFee;
                 if (!ok) feeOutOfBounds++;
                 return;

@@ -59,7 +59,9 @@ abstract contract HookTestBase is Test, Deployers {
             imbalanceMult: 1000,
             emaAlphaBps: 100,
             priceSource: nullSrc,
-            enabled: true
+            enabled: true,
+            anchorAlphaBps: 0,
+            deadbandBps: 0
         });
     }
 

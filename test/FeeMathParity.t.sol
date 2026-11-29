@@ -51,7 +51,9 @@ contract FeeMathParityTest is Test {
             imbalanceMult: uint32(r[4]),
             emaAlphaBps: uint16(r[5]),
             priceSource: IPriceSource(address(0xBEEF)),
-            enabled: true
+            enabled: true,
+            anchorAlphaBps: 0,
+            deadbandBps: 0
         });
         k.ticks = vm.parseJsonIntArray(json, _key(c, "ticks"));
         k.times = vm.parseJsonUintArray(json, _key(c, "times"));

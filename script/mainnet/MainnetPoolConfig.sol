@@ -37,7 +37,9 @@ library MainnetPoolConfig {
             imbalanceMult: 0, // off: didn't help in the backtest, and simplest to reason about
             emaAlphaBps: 30, // memory half-life ~3.9 minutes
             priceSource: src,
-            enabled: true
+            enabled: true,
+            anchorAlphaBps: 0,
+            deadbandBps: 0
         });
     }
 }

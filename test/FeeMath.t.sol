@@ -21,7 +21,9 @@ contract FeeMathTest is Test {
             imbalanceMult: 1000,
             emaAlphaBps: 100, // keeps 99% per second (~69s half-life)
             priceSource: IPriceSource(address(0xBEEF)),
-            enabled: true
+            enabled: true,
+            anchorAlphaBps: 0,
+            deadbandBps: 0
         });
     }
 

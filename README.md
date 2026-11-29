@@ -18,7 +18,7 @@ arbitrage.
 | Backtest | ⚠️ v1 beats a static 0.30% fee, **but a plain static fee at its average level (~0.50%) does as well or better**. See `docs/BACKTEST_V1.md` |
 | Testnet | Uniswap v4 isn't officially on Elysium testnet. Scripts rehearsed on local chains and on a fork of mainnet |
 | Mainnet | **Proposal only**: one small kHYPE/WHYPE pilot pool, waiting for approval (`docs/MAINNET_PILOT.md`) |
-| v2 (HyperCore price anchor) | Planned. This is where the real edge should come from: it charges arbitrage swaps specifically |
+| v2 (HyperCore price anchor) | 🚧 In progress: price source (step 10) and anchor fee (step 11) built and tested against a mock. The real precompile ABI isn't published yet (`docs/PRECOMPILE_SPEC.md`) |
 
 ## How it works (one paragraph)
 
@@ -30,6 +30,13 @@ sets the fee to `baseFee + volMult × volatility (± imbalance)`, clamped to `[m
 - it never holds tokens;
 - fees always stay inside the pool's bounds;
 - no swap can make a later swap cheaper, only time can (security fix M-1).
+
+**v2 anchor (built, waiting for the HyperCore precompile):** before each swap the hook compares the pool
+price with HyperCore's mid price. A swap that moves the pool *toward* HyperCore's price is arbitrage, so
+it pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`. Other swaps pay the normal v1 fee.
+- The anchor can only **raise** fees, never lower them.
+- A broken or slow price source falls back to v1.
+- Within the same second, splitting one arb into many small swaps doesn't make it cheaper.
 
 ## Repository
 
@@ -95,6 +102,7 @@ Fees are in **pips**: `100` = 0.01%, `3000` = 0.30%. Reason codes in `FeeCharged
 | 4 | Capped at `maxFee` |
 | 5 | Raised to `minFee` |
 | 6 | Pool switched off by owner (flat base fee) |
+| 7 | **v2 anchor:** the swap closes the gap between the pool price and HyperCore's price (arbitrage), so it pays extra |
 
 ## License
 

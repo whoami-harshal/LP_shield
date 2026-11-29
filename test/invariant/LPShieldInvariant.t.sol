@@ -11,6 +11,7 @@ import {PoolConfig} from "../../src/libraries/PoolConfigLibrary.sol";
 import {FeeState} from "../../src/libraries/FeeMath.sol";
 import {HookTestBase} from "../utils/HookTestBase.sol";
 import {SwapHandler} from "./SwapHandler.sol";
+import {MockPriceSource} from "../mocks/MockPriceSource.sol";
 
 /// @notice Random swaps, time jumps and config changes must never make the hook revert,
 ///         never charge an out-of-bounds fee, and never leave tokens in the hook.
@@ -34,19 +35,20 @@ contract LPShieldInvariantTest is HookTestBase {
             ZERO_BYTES
         );
 
-        handler = new SwapHandler(hook, swapRouter, poolKey, nullSrc);
+        handler = new SwapHandler(hook, swapRouter, poolKey, new MockPriceSource());
         hook.transferOwnership(address(handler));
         handler.claimOwnership();
 
         targetContract(address(handler));
         // Only the real actions (swap listed 3x so most calls are swaps).
-        bytes4[] memory sels = new bytes4[](6);
+        bytes4[] memory sels = new bytes4[](7);
         sels[0] = SwapHandler.swap.selector;
         sels[1] = SwapHandler.swap.selector;
         sels[2] = SwapHandler.swap.selector;
         sels[3] = SwapHandler.setConfig.selector;
         sels[4] = SwapHandler.toggleEnabled.selector;
         sels[5] = SwapHandler.idle.selector;
+        sels[6] = SwapHandler.setOracle.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sels}));
     }
 
@@ -102,5 +104,6 @@ contract LPShieldInvariantTest is HookTestBase {
         console2.log("swaps ok          ", handler.swapsOk());
         console2.log("swaps reverted (v4)", handler.swapsRevertedAllowed());
         console2.log("config changes    ", handler.configChanges());
+        console2.log("anchor-priced     ", handler.anchoredSwaps());
     }
 }

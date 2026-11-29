@@ -27,6 +27,11 @@ struct PoolConfig {
     IPriceSource priceSource;
     /// Master switch. When false the pool is treated as unconfigured.
     bool enabled;
+    /// v2 anchor: how much of the pool-vs-HyperCore price gap an arbitrage swap pays as extra fee,
+    /// in bps (10000 = the whole gap beyond the deadband). 0 = anchor off (pure v1 behaviour).
+    uint32 anchorAlphaBps;
+    /// v2 anchor: gaps up to this many bps are ignored (normal noise / fee band).
+    uint16 deadbandBps;
 }
 
 /// @title PoolConfigLibrary
@@ -45,6 +50,10 @@ library PoolConfigLibrary {
     error MultiplierTooHigh(uint32 volMult, uint32 imbalanceMult);
     error PriceSourceInvalid(address priceSource);
     error ImbalanceMultAboveVolMult(uint32 volMult, uint32 imbalanceMult);
+    error AnchorParamsInvalid(uint32 anchorAlphaBps, uint16 deadbandBps);
+
+    /// @dev Up to 10x the gap. Higher makes no sense: the fee is capped at maxFee anyway.
+    uint32 internal constant MAX_ANCHOR_ALPHA_BPS = 100_000;
 
     /// @notice Reverts with a clear error if `cfg` is not safe to use. Admin-path only, never called on swaps.
     function validate(PoolConfig memory cfg) internal pure {
@@ -62,5 +71,8 @@ library PoolConfigLibrary {
         // make a later swap cheaper. Only time can lower fees. See docs/SECURITY_REVIEW.md (M-1).
         if (cfg.imbalanceMult > cfg.volMult) revert ImbalanceMultAboveVolMult(cfg.volMult, cfg.imbalanceMult);
         if (address(cfg.priceSource) == address(0)) revert PriceSourceInvalid(address(0));
+        if (cfg.anchorAlphaBps > MAX_ANCHOR_ALPHA_BPS || cfg.deadbandBps > BPS) {
+            revert AnchorParamsInvalid(cfg.anchorAlphaBps, cfg.deadbandBps);
+        }
     }
 }

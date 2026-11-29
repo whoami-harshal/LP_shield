@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {PoolConfig} from "./PoolConfigLibrary.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 /// @notice What the hook remembers about one pool between swaps. Fits in a single storage slot.
 struct FeeState {
@@ -47,6 +48,14 @@ library FeeMath {
     uint8 internal constant REASON_IMBALANCE_DISCOUNT = 3; // swap rebalances the pool, pays less
     uint8 internal constant REASON_CAPPED_MAX = 4; // hit maxFee
     uint8 internal constant REASON_CAPPED_MIN = 5; // hit minFee
+    // (6 = pool disabled, set by the hook)
+    uint8 internal constant REASON_ANCHOR = 7; // v2: swap closes the gap to the HyperCore price (arbitrage)
+
+    uint256 internal constant Q96 = 1 << 96;
+    uint256 internal constant PIPS = 1_000_000;
+    /// @dev Price gaps are capped at 1,000,000x (in pips) - far beyond anything meaningful - so later
+    ///      maths can't overflow.
+    uint256 internal constant MAX_DEV_PIPS = 1e12;
 
     /// @notice Fresh state for a newly initialised pool.
     function initState(int24 tick, uint256 nowTs) internal pure returns (FeeState memory s) {
@@ -148,6 +157,53 @@ library FeeMath {
         }
         // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, which is a uint24
         fee = uint24(f); // f <= maxFee (a uint24)
+    }
+
+    // =====================================================================
+    // v2: HyperCore anchor
+    // =====================================================================
+
+    /// @notice The pool's price (token1 per token0, raw units) times 2^96, from slot0's sqrtPriceX96.
+    /// @dev sqrtPriceX96 < 2^160, so the result is < 2^224 and mulDiv can't overflow.
+    function poolPriceX96(uint160 sqrtPriceX96) internal pure returns (uint256) {
+        return FullMath.mulDiv(sqrtPriceX96, sqrtPriceX96, Q96);
+    }
+
+    /// @notice |p - m| / m in pips (1e6 = 100%), capped at MAX_DEV_PIPS. Returns 0 if m == 0.
+    function deviationPips(uint256 p, uint256 m) internal pure returns (uint256) {
+        if (m == 0) return 0;
+        uint256 diff = p > m ? p - m : m - p;
+        if (diff / m >= MAX_DEV_PIPS / PIPS) return MAX_DEV_PIPS; // also keeps mulDiv below from overflowing
+        uint256 d = FullMath.mulDiv(diff, PIPS, m);
+        return d > MAX_DEV_PIPS ? MAX_DEV_PIPS : d;
+    }
+
+    /// @notice Does this swap move the pool price toward the reference price?
+    ///         Selling token0 (zeroForOne) pushes the price DOWN, so it closes the gap when p > m.
+    function isArb(uint256 p, uint256 m, bool zeroForOne) internal pure returns (bool) {
+        return zeroForOne ? p > m : p < m;
+    }
+
+    /// @notice v2 arbitrage fee. Applies only when the swap closes the gap AND the gap is bigger than the
+    ///         deadband: fee = baseFee + anchorAlpha * (gap - deadband), clamped to [minFee, maxFee].
+    ///         With anchorAlphaBps = 10000 and deadband <= baseFee, an arb that closes the whole gap pays
+    ///         about all the profit it was chasing.
+    /// @param p Pool price X96 (before the swap). @param m Reference price X96 (same units).
+    function anchorFee(uint256 p, uint256 m, bool zeroForOne, PoolConfig memory cfg)
+        internal
+        pure
+        returns (uint24 fee, bool applies)
+    {
+        if (cfg.anchorAlphaBps == 0 || m == 0 || !isArb(p, m, zeroForOne)) return (0, false);
+        uint256 dev = deviationPips(p, m);
+        uint256 band = uint256(cfg.deadbandBps) * 100; // bps -> pips
+        if (dev <= band) return (0, false);
+        // (dev - band) <= 1e12 and anchorAlphaBps < 2^32, so no overflow.
+        uint256 f = uint256(cfg.baseFee) + (dev - band) * cfg.anchorAlphaBps / BPS;
+        if (f < cfg.minFee) f = cfg.minFee;
+        if (f > cfg.maxFee) f = cfg.maxFee;
+        // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, a uint24
+        return (uint24(f), true);
     }
 
     // ---------- helpers ----------

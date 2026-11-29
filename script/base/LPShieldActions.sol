@@ -127,7 +127,9 @@ abstract contract LPShieldActions {
             imbalanceMult: 0,
             emaAlphaBps: 30, // half-life ~3.9 min
             priceSource: src,
-            enabled: true
+            enabled: true,
+            anchorAlphaBps: 0,
+            deadbandBps: 0
         });
     }
 
