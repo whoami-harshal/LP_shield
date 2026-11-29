@@ -162,13 +162,19 @@ contract LPShieldHookTest is HookTestBase {
         }
     }
 
+    /// After heavy selling, a buy (rebalancing) pays less than another sell would,
+    /// but never less than baseFee (see SECURITY_REVIEW M-1).
     function test_rebalancingSwapIsCheaper() public {
+        PoolConfig memory c = _cfg();
+        c.imbalanceMult = 800; // below volMult (1000), so the discount is visible
+        hook.setPoolConfig(poolId, c);
         _initAndAddLiquidity();
-        hook.setPoolConfig(poolId, _cfgWithVolMult(0)); // isolate imbalance effect
         _swapFee(true, -2e16);
         vm.warp(T0 + 1);
+        (uint24 sellFee,) = hook.previewFee(poolId, true);
         (uint24 buyFee, uint8 reason) = _swapFee(false, -1e15);
-        assertLt(buyFee, 3000);
+        assertLt(buyFee, sellFee);
+        assertGe(buyFee, c.baseFee);
         assertEq(reason, FeeMath.REASON_IMBALANCE_DISCOUNT);
     }
 
@@ -221,11 +227,6 @@ contract LPShieldHookTest is HookTestBase {
         hook.beforeInitialize(address(this), poolKey, SQRT_PRICE_1_1);
         vm.expectRevert(BaseHook.NotPoolManager.selector);
         hook.afterInitialize(address(this), poolKey, SQRT_PRICE_1_1, 0);
-    }
-
-    function _cfgWithVolMult(uint32 v) internal view returns (PoolConfig memory c) {
-        c = _cfg();
-        c.volMult = v;
     }
 
     /// Regression: a 100% fee makes every exact-output swap revert in v4 (InvalidFeeForExactOut),

@@ -1,8 +1,10 @@
-# LP Shield — Test Report (v1, step 5)
+# LP Shield — Test Report (v1, updated in step 6)
 
 _Generated 2026-11-29 · forge 1.5.1 · solc 0.8.26 · evm cancun_
 
-**Result: 84 / 84 tests pass.** No warnings in `forge build`.
+**Result: 94 / 94 tests pass.** No warnings in `forge build`.
+
+Step 6 added `test/Security.t.sol` (10 tests) and one invariant. See `docs/SECURITY_REVIEW.md`.
 
 > ⚠️ Testing finds bugs, it doesn't prove there are none. This code is **not audited**.
 
@@ -25,7 +27,7 @@ and the hook deployed at a valid permission-flag address.
 | **Pool rules on creation**: rejects static-fee pools, creators not on the allowlist, pools with no config, pools with a disabled config | 4 unit + 3 fuzz | `LPShieldHook.t.sol`, `LPShieldHookFuzz.t.sol` |
 | **Calm = base fee** | unit + fuzz (`calmDecaysToBase`) | `LPShieldHook.t.sol`, `FeeMath.t.sol` |
 | **Same-direction flow raises the fee**: 5 sells in a row, each pays more than the last | unit (pool) + unit (math) + fuzz | `LPShieldHook.t.sol`, `FeeMath.t.sol` |
-| **Rebalancing swaps are cheaper**: a buy after heavy selling pays less than base | unit (pool) + unit (math) + fuzz | all three |
+| **Rebalancing swaps are cheaper**: a buy after heavy selling pays less than another sell would, but never less than `baseFee` (security rule M-1) | unit (pool) + unit (math) + fuzz | all three |
 | **Decay**: fee returns to exactly `baseFee` after idle time; idle time never raises it | unit + 3 fuzz | `LPShieldHook.t.sol`, `LPShieldHookFuzz.t.sol`, `FeeMath.t.sol` |
 | **Fuzzed fee bounds**: any valid config, random swap sequences through the PoolManager; every charged fee is in `[minFee, maxFee]` and equals `previewFee` | fuzz (256 runs × 12 swaps) + math fuzz (1000 runs) | `LPShieldHookFuzz.t.sol`, `FeeMath.t.sol` |
 | **Invariant: random swaps never revert because of the hook** | 6 invariants | `invariant/LPShieldInvariant.t.sol` |
@@ -35,6 +37,7 @@ and the hook deployed at a valid permission-flag address.
 | **Math edge cases**: saturation at max values, time going backwards, dust-spam can't lower fees, ping-pong trading | unit | `FeeMath.t.sol` |
 | **Deploy script**: mined CREATE2 address has the right flags and matches the real deployment | unit | `LPShieldHook.t.sol` |
 | **Gas** | 3 gas tests with a regression guard | `Gas.t.sol` |
+| **Security findings**: no swap can lower a later swap's fee, fee never below base, sandwich back-runs pay ≥ base, same-second fees never drop, pool isolation, renounce disabled | 6 unit + 4 fuzz | `Security.t.sol` |
 
 ### The invariant test
 
@@ -52,6 +55,7 @@ Every failed swap is classified. The invariants:
 | `noUnexpectedReverts` | Every failed swap was a normal v4 reason (price already at its limit, or amounts too big for v4's int128 deltas) |
 | `feesAlwaysInBounds` | Every charged fee was in `[minFee, maxFee]` (or `baseFee` when switched off) |
 | `previewInBounds` | `previewFee` is always in bounds |
+| `feeNeverBelowBase` | An enabled pool never charges less than `baseFee` (step 6) |
 | `hookHoldsNoTokens` | Hook balance of both tokens and ETH is always 0 |
 | `stateTracksPoolTick` | The hook's stored tick always equals the pool's real tick |
 

@@ -77,6 +77,15 @@ contract LPShieldInvariantTest is HookTestBase {
         }
     }
 
+    /// With imbalanceMult <= volMult (enforced by validation) an enabled pool never goes below baseFee.
+    function invariant_feeNeverBelowBase() public view {
+        PoolConfig memory cfg = hook.getPoolConfig(poolId);
+        for (uint256 i; i < 2; i++) {
+            (uint24 fee,) = hook.previewFee(poolId, i == 0);
+            assertGe(fee, cfg.baseFee);
+        }
+    }
+
     function invariant_hookHoldsNoTokens() public view {
         assertEq(currency0.balanceOf(address(hook)), 0);
         assertEq(currency1.balanceOf(address(hook)), 0);

@@ -91,7 +91,8 @@ contract SwapHandler is Test {
         cfg.baseFee = b % 4 == 0 ? cfg.maxFee : uint24(bound(b, 0, cfg.maxFee));
         cfg.minFee = uint24(bound(a, 0, cfg.baseFee));
         cfg.volMult = uint32(bound(v, 0, PoolConfigLibrary.MAX_MULT));
-        cfg.imbalanceMult = uint32(bound(im, 0, PoolConfigLibrary.MAX_MULT));
+        // Must be <= volMult; 1 in 4 configs sit exactly on that edge.
+        cfg.imbalanceMult = im % 4 == 0 ? cfg.volMult : uint32(bound(im, 0, cfg.volMult));
         cfg.emaAlphaBps = uint16(bound(alpha, 1, 10_000));
         cfg.priceSource = priceSource;
         cfg.enabled = true;

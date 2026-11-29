@@ -7,7 +7,8 @@ import {IPriceSource} from "../interfaces/IPriceSource.sol";
 /// @notice Per-pool settings for LP Shield. All fees are in pips (1e-6): 3000 = 0.30%.
 /// @dev Packs into 2 storage slots.
 struct PoolConfig {
-    /// Lowest fee the pool can ever charge (e.g. for rebalancing swaps).
+    /// Lowest fee the pool can ever charge. With the v1 rules (imbalanceMult <= volMult) fees never go
+    /// below baseFee, so this mainly matters for future fee sources (v2).
     uint24 minFee;
     /// Fee when the market is calm.
     uint24 baseFee;
@@ -17,7 +18,7 @@ struct PoolConfig {
     /// Example: 1000 means a pool moving 2 ticks/s pays +2000 pips (+0.20%).
     uint32 volMult;
     /// Pips added (same-direction swap) or removed (rebalancing swap) per 1 tick/second of
-    /// net one-sided movement (see FeeMath).
+    /// net one-sided movement (see FeeMath). Must be <= volMult (see validate).
     uint32 imbalanceMult;
     /// Fade rate per second, in basis points (1..10000). Each idle second keeps (1 - alpha) of the
     /// memory. Half-life ~= 6931 / emaAlphaBps seconds (e.g. 100 -> ~69s, 10 -> ~11.5min).
@@ -43,6 +44,7 @@ library PoolConfigLibrary {
     error EmaAlphaInvalid(uint16 emaAlphaBps);
     error MultiplierTooHigh(uint32 volMult, uint32 imbalanceMult);
     error PriceSourceInvalid(address priceSource);
+    error ImbalanceMultAboveVolMult(uint32 volMult, uint32 imbalanceMult);
 
     /// @notice Reverts with a clear error if `cfg` is not safe to use. Admin-path only, never called on swaps.
     function validate(PoolConfig memory cfg) internal pure {
@@ -54,6 +56,11 @@ library PoolConfigLibrary {
         if (cfg.volMult > MAX_MULT || cfg.imbalanceMult > MAX_MULT) {
             revert MultiplierTooHigh(cfg.volMult, cfg.imbalanceMult);
         }
+        // Anti-manipulation rule. Every swap adds the same amount w to vol and +/-w to imbalance.
+        // With imbalanceMult <= volMult the fee change for ANY later swap is w*(volMult +/- imbalanceMult) >= 0,
+        // so no swap (e.g. a cheap counter-swap before an arb, or a sandwich back-run) can ever
+        // make a later swap cheaper. Only time can lower fees. See docs/SECURITY_REVIEW.md (M-1).
+        if (cfg.imbalanceMult > cfg.volMult) revert ImbalanceMultAboveVolMult(cfg.volMult, cfg.imbalanceMult);
         if (address(cfg.priceSource) == address(0)) revert PriceSourceInvalid(address(0));
     }
 }

@@ -15,6 +15,8 @@ abstract contract LPShieldConfig is Ownable2Step {
 
     event PoolConfigSet(PoolId indexed poolId, PoolConfig config);
 
+    error RenounceOwnershipDisabled();
+
     constructor(address initialOwner) Ownable(initialOwner) {}
 
     /// @notice Set (or replace) a pool's settings. Owner only. Reverts on invalid values.
@@ -27,6 +29,12 @@ abstract contract LPShieldConfig is Ownable2Step {
         }
         _poolConfig[poolId] = cfg;
         emit PoolConfigSet(poolId, cfg);
+    }
+
+    /// @notice Disabled: without an owner, live pools could never be re-tuned or switched off.
+    ///         Hand control to a multisig with transferOwnership + acceptOwnership instead.
+    function renounceOwnership() public pure override {
+        revert RenounceOwnershipDisabled();
     }
 
     /// @notice Read a pool's settings (all zero if never set).

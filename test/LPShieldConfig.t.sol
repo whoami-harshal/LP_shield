@@ -235,7 +235,7 @@ contract LPShieldConfigTest is Test {
         PoolConfig memory c = PoolConfig(minFee, baseFee, maxFee, volMult, imbalanceMult, emaAlphaBps, nullSrc, enabled);
         bool shouldPass = minFee <= baseFee && baseFee <= maxFee && maxFee <= PoolConfigLibrary.MAX_FEE
             && emaAlphaBps >= 1 && emaAlphaBps <= 10_000 && volMult <= PoolConfigLibrary.MAX_MULT
-            && imbalanceMult <= PoolConfigLibrary.MAX_MULT;
+            && imbalanceMult <= PoolConfigLibrary.MAX_MULT && imbalanceMult <= volMult;
 
         vm.prank(owner);
         if (!shouldPass) vm.expectRevert();
