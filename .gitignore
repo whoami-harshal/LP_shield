@@ -4,13 +4,13 @@
 !.env.example
 
 # Foundry
-out/
-cache/
-broadcast/
+/out/
+/cache/
+/broadcast/
 
 # Python backtest
 backtest/.venv/
-backtest/out/
+!backtest/out/
 __pycache__/
 *.pyc
 
