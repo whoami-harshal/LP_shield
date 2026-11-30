@@ -57,8 +57,9 @@ it pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`. Other swaps 
 | `test/` | Unit, fuzz, invariant, security, gas, script and Python-parity tests |
 | `script/` | Deploy scripts: `00`–`05` testnet, `10`–`11` mainnet pilot, `TestnetE2E` rehearsal |
 | `backtest/` | Python simulation (same fee maths as Solidity, parity-tested) |
+| `src/periphery/LPShieldLaunchpad.sol`, `src/libraries/Presets.sol` | Launchpad kit: one-call `createPool` with presets (MEMECOIN, XSTOCK, HYPE_PAIR) |
 | `dashboard/index.html` | Live dashboard (reads events straight from the chain) |
-| `docs/` | `TEST_REPORT`, `SECURITY_REVIEW`, `BACKTEST_V1`, `DEPLOY`, `MAINNET_PILOT` |
+| `docs/` | `TEST_REPORT`, `SECURITY_REVIEW`, `BACKTEST_V1`, `BACKTEST_V2`, `DEPLOY`, `MAINNET_PILOT`, `PRECOMPILE_SPEC`, `INTEGRATION` |
 
 ## Quick start
 
@@ -76,6 +77,13 @@ forge test
 
 Deploying: `docs/DEPLOY.md` (testnet) and `docs/MAINNET_PILOT.md` (mainnet). Mainnet transactions are
 blocked unless `CONFIRM_MAINNET=yes` is set.
+
+## For launchpads
+
+`LPShieldLaunchpad` lets an approved launchpad create an LP Shield pool in one call:
+`createPool(tokenA, tokenB, preset, sqrtPriceX96)`. The presets are `MEMECOIN`, `XSTOCK` and `HYPE_PAIR`.
+Pools start as v1 and graduate to v2 once the token lists on HyperCore. Solidity and viem examples:
+`docs/INTEGRATION.md`. Deploy the helper with `script/12_DeployLaunchpad.s.sol`.
 
 ## Dashboard
 

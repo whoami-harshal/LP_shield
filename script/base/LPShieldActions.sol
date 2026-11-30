@@ -25,6 +25,7 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {LPShieldHook} from "../../src/LPShieldHook.sol";
 import {PoolConfig} from "../../src/libraries/PoolConfigLibrary.sol";
 import {IPriceSource} from "../../src/interfaces/IPriceSource.sol";
+import {LPShieldLaunchpad} from "../../src/periphery/LPShieldLaunchpad.sol";
 
 /// @notice The actual deploy / pool / liquidity / swap steps, as plain Solidity (no cheatcodes),
 ///         so the same code runs in the scripts (under vm.broadcast) and in tests (test/Scripts.t.sol).
@@ -254,6 +255,20 @@ abstract contract LPShieldActions {
     ) internal {
         IERC20(token).approve(address(permit2), amount);
         permit2.approve(token, spender, amount, expiration);
+    }
+
+    // ------------------------------------------------------------------ launchpad kit
+
+    /// Deploy the launchpad helper and hand it the hook (two-step). `this` must own the hook, and becomes
+    /// the helper's owner (transfer that to a multisig afterwards). Optionally approves one launchpad.
+    function _deployLaunchpad(LPShieldHook hook, IPriceSource src, address firstLaunchpad)
+        internal
+        returns (LPShieldLaunchpad pad)
+    {
+        pad = new LPShieldLaunchpad(hook, src, address(this));
+        hook.transferOwnership(address(pad));
+        pad.acceptHookOwnership();
+        if (firstLaunchpad != address(0)) pad.setLaunchpad(firstLaunchpad, true);
     }
 
     // ------------------------------------------------------------------ swaps

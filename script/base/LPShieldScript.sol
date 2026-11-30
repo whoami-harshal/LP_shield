@@ -12,7 +12,7 @@ abstract contract LPShieldScript is Script, LPShieldActions {
     uint256 internal constant ELYSIUM_MAINNET = 99901;
     uint256 internal constant LOCAL_ANVIL = 31337;
 
-    string[5] internal keys = ["hook", "mHYPE", "mUSD", "swapRouter", "nullPriceSource"];
+    string[6] internal keys = ["hook", "mHYPE", "mUSD", "swapRouter", "nullPriceSource", "launchpad"];
 
     uint256 internal pk;
     address internal deployer;

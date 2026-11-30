@@ -21,6 +21,8 @@ import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {LPShieldHook} from "../src/LPShieldHook.sol";
 import {NullPriceSource} from "../src/oracles/NullPriceSource.sol";
 import {LPShieldActions} from "../script/base/LPShieldActions.sol";
+import {LPShieldLaunchpad} from "../src/periphery/LPShieldLaunchpad.sol";
+import {Presets} from "../src/libraries/Presets.sol";
 
 /// @notice Runs exactly the steps the deploy scripts run (LPShieldActions) against a full local
 ///         v4 stack: PoolManager, canonical Permit2, the official PositionManager, CREATE2 deployer.
@@ -153,5 +155,22 @@ contract ScriptsTest is Test, LPShieldActions {
         assertLe(amt, 10.1 ether, "permit2 allowance must not exceed amount + 1%");
         assertEq(exp, block.timestamp + 1 hours, "permit2 allowance must expire in 1 hour");
         assertLe(MockERC20(t0).allowance(address(this), address(permit2)), 10.1 ether);
+    }
+
+    // ------------------------------------------------------------- launchpad kit (step 16)
+
+    function test_deployLaunchpad_handsOverHook() public {
+        LPShieldHook hook = _deployHook(pm, address(this));
+        LPShieldLaunchpad pad = _deployLaunchpad(hook, new NullPriceSource(), address(0xBEEF));
+        assertEq(hook.owner(), address(pad));
+        assertEq(pad.owner(), address(this));
+        assertTrue(hook.isPoolCreator(address(pad)));
+        assertTrue(pad.isLaunchpad(address(0xBEEF)));
+
+        (MockERC20 a, MockERC20 b) = _deployMockTokens(address(this), 1 ether);
+        vm.prank(address(0xBEEF));
+        (, PoolId id) = pad.createPool(address(a), address(b), Presets.Preset.HYPE_PAIR, uint160(1 << 96));
+        (uint160 sqrtP,,,) = pm.getSlot0(id);
+        assertEq(sqrtP, 1 << 96);
     }
 }
