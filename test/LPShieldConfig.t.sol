@@ -41,7 +41,11 @@ contract LPShieldConfigTest is Test {
             priceSource: nullSrc,
             enabled: true,
             anchorAlphaBps: 0,
-            deadbandBps: 0
+            deadbandBps: 0,
+            staleSoftMs: 0,
+            staleHardMs: 0,
+            stalePremium: 0,
+            staleUseMaxFee: false
         });
     }
 
@@ -235,7 +239,7 @@ contract LPShieldConfigTest is Test {
         bool enabled
     ) public {
         PoolConfig memory c = PoolConfig(
-            minFee, baseFee, maxFee, volMult, imbalanceMult, emaAlphaBps, nullSrc, enabled, 0, 0
+            minFee, baseFee, maxFee, volMult, imbalanceMult, emaAlphaBps, nullSrc, enabled, 0, 0, 0, 0, 0, false
         );
         bool shouldPass = minFee <= baseFee && baseFee <= maxFee && maxFee <= PoolConfigLibrary.MAX_FEE
             && emaAlphaBps >= 1 && emaAlphaBps <= 10_000 && volMult <= PoolConfigLibrary.MAX_MULT

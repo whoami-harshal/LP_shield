@@ -61,7 +61,11 @@ abstract contract HookTestBase is Test, Deployers {
             priceSource: nullSrc,
             enabled: true,
             anchorAlphaBps: 0,
-            deadbandBps: 0
+            deadbandBps: 0,
+            staleSoftMs: 0,
+            staleHardMs: 0,
+            stalePremium: 0,
+            staleUseMaxFee: false
         });
     }
 

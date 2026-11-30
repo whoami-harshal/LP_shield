@@ -20,7 +20,9 @@ contract AnchorMathTest is Test {
     uint256 constant Q = 1 << 96;
 
     function _cfg(uint32 alpha, uint16 band) internal pure returns (PoolConfig memory c) {
-        c = PoolConfig(100, 500, 30_000, 0, 0, 100, IPriceSource(address(0xBEEF)), true, alpha, band);
+        c = PoolConfig(
+            100, 500, 30_000, 0, 0, 100, IPriceSource(address(0xBEEF)), true, alpha, band, 1000, 5000, 0, false
+        );
     }
 
     function test_poolPriceFromSqrt() public pure {
@@ -137,6 +139,8 @@ contract AnchorHookTest is HookTestBase {
         c.priceSource = IPriceSource(address(oracle));
         c.anchorAlphaBps = 10_000;
         c.deadbandBps = 10;
+        c.staleSoftMs = 1000; // older than 1 s: fee starts ramping toward maxFee
+        c.staleHardMs = 5000; // older than 5 s (or no price): dead -> v1 fee + stalePremium (0 here)
     }
 
     function _poolPrice() internal view returns (uint256) {
@@ -192,7 +196,7 @@ contract AnchorHookTest is HookTestBase {
         assertEq(r1, r2);
     }
 
-    /// Broken price source in every way -> swap still works and pays the plain v1 fee.
+    /// Broken price source in every way -> swap still works; the stale brake treats it as "dead".
     function test_brokenPriceSourceFallsBackToV1() public {
         MockPriceSource.Mode[5] memory modes = [
             MockPriceSource.Mode.NotOk,
@@ -205,8 +209,8 @@ contract AnchorHookTest is HookTestBase {
             vm.warp(T0 + 100 * (i + 1)); // calm again, new second
             oracle.set(102 * Q96 / 100, 200, modes[i]);
             (uint24 fee, uint8 reason) = _swapFee(false, -1e12);
-            assertEq(fee, 3000, "falls back to v1 base fee");
-            assertEq(reason, FeeMath.REASON_BASE);
+            assertEq(fee, 3000, "dead price: v1 fee + premium (0 here)");
+            assertEq(reason, FeeMath.REASON_STALE);
         }
     }
 
@@ -229,7 +233,7 @@ contract AnchorHookTest is HookTestBase {
         (uint24 second, uint8 r2) = _swapFee(false, -1e16); // gap is smaller now, same second
         assertEq(second, first, "floor holds within the second");
         assertEq(r2, FeeMath.REASON_ANCHOR);
-        assertEq(hook.getAnchorFloor(poolId).oneForZero, first);
+        assertEq(hook.getAnchorState(poolId).oneForZero, first);
         // Next second the floor is gone; the fee follows the (smaller) gap again.
         vm.warp(T0 + 1);
         (uint24 later,) = hook.previewFee(poolId, false);
@@ -240,7 +244,7 @@ contract AnchorHookTest is HookTestBase {
     function test_floorDoesNotTouchOtherDirection() public {
         _swapFee(false, -1e16);
         (uint24 fee,) = _swapFee(true, -1e14);
-        assertLt(fee, hook.getAnchorFloor(poolId).oneForZero);
+        assertLt(fee, hook.getAnchorState(poolId).oneForZero);
     }
 
     function test_anchorOffBehavesLikeV1() public {
@@ -250,7 +254,7 @@ contract AnchorHookTest is HookTestBase {
         (uint24 fee, uint8 reason) = _swapFee(false, -1e15);
         assertEq(fee, 3000);
         assertEq(reason, FeeMath.REASON_BASE);
-        assertEq(hook.getAnchorFloor(poolId).timestamp, 0, "no floor writes when anchor is off");
+        assertEq(hook.getAnchorState(poolId).timestamp, 0, "no floor writes when anchor is off");
     }
 
     function test_config_rejectsBadAnchorParams() public {

@@ -42,20 +42,36 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
     /// @notice Max gas a reference-price read may use (the price source itself reads the precompile).
     uint256 public constant PRICE_READ_GAS_CAP = 120_000;
 
-    /// v2: highest anchor fee charged this second, per direction. Stops an arb from splitting one big
-    /// trade into many small swaps that each see a smaller gap (and so a smaller fee).
-    struct AnchorFloor {
+    /// v2 per-pool state (one storage slot).
+    /// - floor: highest anchor fee charged this second, per direction. Stops an arb from splitting one
+    ///   big trade into many small swaps that each see a smaller gap (and so a smaller fee).
+    /// - staleLevel: last seen stale level (0 fresh, 1 getting stale, 2 dead), to emit StaleModeChanged.
+    struct AnchorState {
         uint40 timestamp;
         uint24 zeroForOne;
         uint24 oneForZero;
+        uint8 staleLevel;
     }
 
-    mapping(PoolId => AnchorFloor) internal _anchorFloor;
+    /// Result of pricing a swap.
+    struct Quote {
+        uint24 fee;
+        uint8 reason;
+        bool anchorOn; // pool has the v2 anchor enabled
+        bool anchored; // fee was set by the fresh anchor (or this second's floor) -> raise the floor
+        uint8 staleLevel;
+        uint256 ageMs;
+    }
+
+    mapping(PoolId => AnchorState) internal _anchorState;
     /// The PoolKey of every pool this hook initialized (needed to ask the price source).
     mapping(PoolId => PoolKey) internal _poolKeys;
 
     event FeeCharged(PoolId indexed poolId, uint24 fee, bool zeroForOne, uint8 reasonCode);
     event PoolCreatorSet(address indexed creator, bool allowed);
+    /// v2: the pool's reference price moved between fresh (0), getting stale (1) and dead (2).
+    /// Emitted by the first swap that sees the change (no swaps = no event).
+    event StaleModeChanged(PoolId indexed poolId, uint8 fromLevel, uint8 toLevel, uint256 dataAgeMs);
 
     error NotDynamicFee();
     error CreatorNotAllowed(address creator);
@@ -103,11 +119,12 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
 
     /// @notice The fee a swap in `zeroForOne` direction would pay right now (for UIs and tests).
     function previewFee(PoolId poolId, bool zeroForOne) external view returns (uint24 fee, uint8 reasonCode) {
-        (fee, reasonCode,) = _quote(_poolKeys[poolId], poolId, zeroForOne);
+        Quote memory q = _quote(_poolKeys[poolId], poolId, zeroForOne);
+        return (q.fee, q.reason);
     }
 
-    function getAnchorFloor(PoolId poolId) external view returns (AnchorFloor memory) {
-        return _anchorFloor[poolId];
+    function getAnchorState(PoolId poolId) external view returns (AnchorState memory) {
+        return _anchorState[poolId];
     }
 
     // =====================================================================
@@ -139,10 +156,10 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
         returns (bytes4, BeforeSwapDelta, uint24)
     {
         PoolId id = key.toId();
-        (uint24 fee, uint8 reason, bool anchored) = _quote(key, id, params.zeroForOne);
-        if (anchored) _raiseFloor(id, params.zeroForOne, fee);
-        emit FeeCharged(id, fee, params.zeroForOne, reason);
-        return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, fee | LPFeeLibrary.OVERRIDE_FEE_FLAG);
+        Quote memory q = _quote(key, id, params.zeroForOne);
+        if (q.anchorOn) _updateAnchorState(id, params.zeroForOne, q);
+        emit FeeCharged(id, q.fee, params.zeroForOne, q.reason);
+        return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, q.fee | LPFeeLibrary.OVERRIDE_FEE_FLAG);
     }
 
     function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
@@ -160,44 +177,58 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
     // Internal
     // =====================================================================
 
-    /// @dev The fee for a swap right now. `anchored` = the v2 anchor (or this second's anchor floor) set it.
-    function _quote(PoolKey memory key, PoolId id, bool zeroForOne)
-        internal
-        view
-        returns (uint24 fee, uint8 reason, bool anchored)
-    {
+    /// @dev The fee for a swap right now (v1, then v2 anchor + floor, then the stale brake). View only.
+    function _quote(PoolKey memory key, PoolId id, bool zeroForOne) internal view returns (Quote memory q) {
         PoolConfig memory cfg = _poolConfig[id];
         if (!cfg.enabled) {
             // Switched off: flat base fee (validated to sit inside [minFee, maxFee]).
-            return (cfg.baseFee, REASON_DISABLED, false);
+            q.fee = cfg.baseFee;
+            q.reason = REASON_DISABLED;
+            return q;
         }
-        (fee, reason) = FeeMath.computeFee(_feeState[id], cfg, zeroForOne, block.timestamp);
+        (q.fee, q.reason) = FeeMath.computeFee(_feeState[id], cfg, zeroForOne, block.timestamp);
 
         if (cfg.anchorAlphaBps != 0) {
+            q.anchorOn = true;
+            uint24 v1Fee = q.fee;
+            (uint256 m, uint256 age, bool ok) = _referencePrice(cfg, key);
+            q.ageMs = age;
+
             // v2 anchor. It can only RAISE the fee: max(v1 fee, anchor fee).
-            (uint256 m, bool ok) = _referencePrice(cfg, key);
             if (ok) {
                 (uint160 sqrtP,,,) = poolManager.getSlot0(id);
                 (uint24 af, bool applies) = FeeMath.anchorFee(FeeMath.poolPriceX96(sqrtP), m, zeroForOne, cfg);
-                if (applies && af > fee) (fee, reason, anchored) = (af, FeeMath.REASON_ANCHOR, true);
+                if (applies && af > q.fee) (q.fee, q.reason, q.anchored) = (af, FeeMath.REASON_ANCHOR, true);
             }
             // Same-second floor: later swaps in this direction can't pay less than an earlier anchored one.
-            AnchorFloor memory fl = _anchorFloor[id];
-            if (fl.timestamp == block.timestamp) {
-                uint24 floorFee = zeroForOne ? fl.zeroForOne : fl.oneForZero;
+            AnchorState memory st = _anchorState[id];
+            if (st.timestamp == block.timestamp) {
+                uint24 floorFee = zeroForOne ? st.zeroForOne : st.oneForZero;
                 if (floorFee > cfg.maxFee) floorFee = cfg.maxFee; // config may have changed this second
-                if (floorFee > fee) (fee, reason, anchored) = (floorFee, FeeMath.REASON_ANCHOR, true);
+                if (floorFee > q.fee) (q.fee, q.reason, q.anchored) = (floorFee, FeeMath.REASON_ANCHOR, true);
+            }
+
+            // v2 stale brake: old or missing price -> ramp toward maxFee, or "dead" pricing.
+            (uint24 sf, uint8 level) = FeeMath.staleFee(q.fee, v1Fee, age, ok, cfg);
+            q.staleLevel = level;
+            if (level != FeeMath.STALE_FRESH) {
+                if (level == FeeMath.STALE_DEAD || sf != q.fee) q.reason = FeeMath.REASON_STALE;
+                q.fee = sf;
+                q.anchored = false; // stale fees don't feed the anti-splitting floor
             }
         }
         // Belt and braces: never return a fee v4 would reject (>100%) or that blocks exact-output swaps (=100%).
-        if (fee > PoolConfigLibrary.MAX_FEE) fee = PoolConfigLibrary.MAX_FEE;
+        if (q.fee > PoolConfigLibrary.MAX_FEE) q.fee = PoolConfigLibrary.MAX_FEE;
     }
 
-    /// @dev Reference price from the pool's price source. Gas-capped STATICCALL that copies only the
-    ///      3 return words and checks them strictly. Any failure -> ok = false. NEVER reverts.
-    ///      (Step 12 will also use the data age; for now any ok price is used. A wrong price can only
-    ///      make arb-direction swaps pay more, up to maxFee - never less.)
-    function _referencePrice(PoolConfig memory cfg, PoolKey memory key) internal view returns (uint256 m, bool ok) {
+    /// @dev Reference price + its age from the pool's price source. Gas-capped STATICCALL that copies
+    ///      only the 3 return words and checks them strictly. Any failure -> ok = false (treated as a
+    ///      dead price by the stale brake). NEVER reverts.
+    function _referencePrice(PoolConfig memory cfg, PoolKey memory key)
+        internal
+        view
+        returns (uint256 m, uint256 ageMs, bool ok)
+    {
         bytes memory data = abi.encodeCall(IPriceSource.getReferencePrice, (key));
         address src = address(cfg.priceSource);
         uint256 cap = PRICE_READ_GAS_CAP;
@@ -207,24 +238,32 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
             let success := staticcall(cap, src, add(data, 32), mload(data), out, 96)
             if and(success, iszero(lt(returndatasize(), 96))) {
                 m := mload(out)
+                ageMs := mload(add(out, 32))
                 flag := mload(add(out, 64))
             }
         }
         ok = flag == 1 && m != 0;
-        if (!ok) m = 0;
+        if (!ok) (m, ageMs) = (0, type(uint256).max);
     }
 
-    function _raiseFloor(PoolId id, bool zeroForOne, uint24 fee) internal {
-        AnchorFloor memory fl = _anchorFloor[id];
-        if (fl.timestamp != block.timestamp) {
-            // forge-lint: disable-next-line(unsafe-typecast) -- block.timestamp fits uint40 until year 36812
-            fl = AnchorFloor(uint40(block.timestamp), 0, 0);
+    /// @dev Raise this second's floor (if the anchor set the fee) and record stale-level changes.
+    function _updateAnchorState(PoolId id, bool zeroForOne, Quote memory q) internal {
+        AnchorState memory st = _anchorState[id];
+        bool dirty;
+        if (q.anchored) {
+            if (st.timestamp != block.timestamp) {
+                // forge-lint: disable-next-line(unsafe-typecast) -- block.timestamp fits uint40 until year 36812
+                (st.timestamp, st.zeroForOne, st.oneForZero) = (uint40(block.timestamp), 0, 0);
+            }
+            if (zeroForOne && q.fee > st.zeroForOne) st.zeroForOne = q.fee;
+            if (!zeroForOne && q.fee > st.oneForZero) st.oneForZero = q.fee;
+            dirty = true;
         }
-        if (zeroForOne) {
-            if (fee > fl.zeroForOne) fl.zeroForOne = fee;
-        } else if (fee > fl.oneForZero) {
-            fl.oneForZero = fee;
+        if (st.staleLevel != q.staleLevel) {
+            emit StaleModeChanged(id, st.staleLevel, q.staleLevel, q.ageMs);
+            st.staleLevel = q.staleLevel;
+            dirty = true;
         }
-        _anchorFloor[id] = fl;
+        if (dirty) _anchorState[id] = st;
     }
 }

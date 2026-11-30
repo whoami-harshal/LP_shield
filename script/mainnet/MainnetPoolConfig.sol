@@ -39,7 +39,11 @@ library MainnetPoolConfig {
             priceSource: src,
             enabled: true,
             anchorAlphaBps: 0,
-            deadbandBps: 0
+            deadbandBps: 0,
+            staleSoftMs: 0,
+            staleHardMs: 0,
+            stalePremium: 0,
+            staleUseMaxFee: false
         });
     }
 }

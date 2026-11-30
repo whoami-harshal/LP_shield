@@ -33,7 +33,7 @@ contract SecurityTest is HookTestBase {
     // =====================================================================
 
     function _mathCfg(uint32 vm_, uint32 im) internal pure returns (PoolConfig memory) {
-        return PoolConfig(500, 3000, 30_000, vm_, im, 100, IPriceSource(address(0xBEEF)), true, 0, 0);
+        return PoolConfig(500, 3000, 30_000, vm_, im, 100, IPriceSource(address(0xBEEF)), true, 0, 0, 0, 0, 0, false);
     }
 
     /// Toxic selling, then (a) the arb sells straight away, or (b) the attacker first buys 200 ticks.

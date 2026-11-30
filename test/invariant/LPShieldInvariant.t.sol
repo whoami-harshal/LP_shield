@@ -105,5 +105,6 @@ contract LPShieldInvariantTest is HookTestBase {
         console2.log("swaps reverted (v4)", handler.swapsRevertedAllowed());
         console2.log("config changes    ", handler.configChanges());
         console2.log("anchor-priced     ", handler.anchoredSwaps());
+        console2.log("stale-priced      ", handler.staleSwaps());
     }
 }

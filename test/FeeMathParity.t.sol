@@ -53,7 +53,11 @@ contract FeeMathParityTest is Test {
             priceSource: IPriceSource(address(0xBEEF)),
             enabled: true,
             anchorAlphaBps: 0,
-            deadbandBps: 0
+            deadbandBps: 0,
+            staleSoftMs: 0,
+            staleHardMs: 0,
+            stalePremium: 0,
+            staleUseMaxFee: false
         });
         k.ticks = vm.parseJsonIntArray(json, _key(c, "ticks"));
         k.times = vm.parseJsonUintArray(json, _key(c, "times"));

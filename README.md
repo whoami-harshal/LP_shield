@@ -18,7 +18,7 @@ arbitrage.
 | Backtest | ⚠️ v1 beats a static 0.30% fee, **but a plain static fee at its average level (~0.50%) does as well or better**. See `docs/BACKTEST_V1.md` |
 | Testnet | Uniswap v4 isn't officially on Elysium testnet. Scripts rehearsed on local chains and on a fork of mainnet |
 | Mainnet | **Proposal only**: one small kHYPE/WHYPE pilot pool, waiting for approval (`docs/MAINNET_PILOT.md`) |
-| v2 (HyperCore price anchor) | 🚧 In progress: price source (step 10) and anchor fee (step 11) built and tested against a mock. The real precompile ABI isn't published yet (`docs/PRECOMPILE_SPEC.md`) |
+| v2 (HyperCore price anchor) | 🚧 In progress: price source (step 10), anchor fee (step 11) and stale brake (step 12) built and tested against a mock. The real precompile ABI isn't published yet (`docs/PRECOMPILE_SPEC.md`) |
 
 ## How it works (one paragraph)
 
@@ -37,6 +37,9 @@ it pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`. Other swaps 
 - The anchor can only **raise** fees, never lower them.
 - A broken or slow price source falls back to v1.
 - Within the same second, splitting one arb into many small swaps doesn't make it cheaper.
+- **Stale brake:** if HyperCore's price is older than `staleSoftMs`, the fee ramps toward `maxFee`.
+  Past `staleHardMs`, or with no price at all, every swap pays `v1 + stalePremium` (or `maxFee`).
+  `StaleModeChanged` is emitted on each change. Trust model: `docs/SECURITY_REVIEW.md` (v2 addendum).
 
 ## Repository
 
@@ -103,6 +106,7 @@ Fees are in **pips**: `100` = 0.01%, `3000` = 0.30%. Reason codes in `FeeCharged
 | 5 | Raised to `minFee` |
 | 6 | Pool switched off by owner (flat base fee) |
 | 7 | **v2 anchor:** the swap closes the gap between the pool price and HyperCore's price (arbitrage), so it pays extra |
+| 8 | **v2 stale brake:** HyperCore's price is old or missing, so the fee ramps toward `maxFee`, or "dead" pricing applies |
 
 ## License
 

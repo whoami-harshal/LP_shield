@@ -32,6 +32,14 @@ struct PoolConfig {
     uint32 anchorAlphaBps;
     /// v2 anchor: gaps up to this many bps are ignored (normal noise / fee band).
     uint16 deadbandBps;
+    /// v2 stale brake: price older than this (ms) is "getting stale": the fee ramps toward maxFee.
+    uint32 staleSoftMs;
+    /// v2 stale brake: price older than this (ms), or no price at all, is "dead": see below.
+    uint32 staleHardMs;
+    /// v2 stale brake, dead price: v1 fee + this premium (pips) ...
+    uint24 stalePremium;
+    /// ... or, if true, simply maxFee.
+    bool staleUseMaxFee;
 }
 
 /// @title PoolConfigLibrary
@@ -51,6 +59,7 @@ library PoolConfigLibrary {
     error PriceSourceInvalid(address priceSource);
     error ImbalanceMultAboveVolMult(uint32 volMult, uint32 imbalanceMult);
     error AnchorParamsInvalid(uint32 anchorAlphaBps, uint16 deadbandBps);
+    error StaleParamsInvalid(uint32 staleSoftMs, uint32 staleHardMs, uint24 stalePremium);
 
     /// @dev Up to 10x the gap. Higher makes no sense: the fee is capped at maxFee anyway.
     uint32 internal constant MAX_ANCHOR_ALPHA_BPS = 100_000;
@@ -73,6 +82,13 @@ library PoolConfigLibrary {
         if (address(cfg.priceSource) == address(0)) revert PriceSourceInvalid(address(0));
         if (cfg.anchorAlphaBps > MAX_ANCHOR_ALPHA_BPS || cfg.deadbandBps > BPS) {
             revert AnchorParamsInvalid(cfg.anchorAlphaBps, cfg.deadbandBps);
+        }
+        // Stale brake: soft <= hard always; with the anchor on, "dead" must be defined (hard > 0).
+        if (
+            cfg.staleSoftMs > cfg.staleHardMs || cfg.stalePremium > MAX_FEE
+                || (cfg.anchorAlphaBps != 0 && cfg.staleHardMs == 0)
+        ) {
+            revert StaleParamsInvalid(cfg.staleSoftMs, cfg.staleHardMs, cfg.stalePremium);
         }
     }
 }

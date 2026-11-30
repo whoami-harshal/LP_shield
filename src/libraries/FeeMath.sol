@@ -50,6 +50,12 @@ library FeeMath {
     uint8 internal constant REASON_CAPPED_MIN = 5; // hit minFee
     // (6 = pool disabled, set by the hook)
     uint8 internal constant REASON_ANCHOR = 7; // v2: swap closes the gap to the HyperCore price (arbitrage)
+    uint8 internal constant REASON_STALE = 8; // v2: reference price is old or missing (stale brake)
+
+    // Stale levels
+    uint8 internal constant STALE_FRESH = 0;
+    uint8 internal constant STALE_SOFT = 1; // getting old: fee ramps toward maxFee
+    uint8 internal constant STALE_DEAD = 2; // too old / missing: v1 + premium, or maxFee
 
     uint256 internal constant Q96 = 1 << 96;
     uint256 internal constant PIPS = 1_000_000;
@@ -204,6 +210,39 @@ library FeeMath {
         if (f > cfg.maxFee) f = cfg.maxFee;
         // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, a uint24
         return (uint24(f), true);
+    }
+
+    /// @notice v2 stale brake. Turns the "fresh" fee into the fee to charge given how old the reference
+    ///         price is. Pure, never reverts.
+    ///  - age <= staleSoftMs              : fresh, fee unchanged
+    ///  - staleSoftMs < age <= staleHardMs: ramp linearly from `freshFee` (at soft) to maxFee (at hard)
+    ///  - age > staleHardMs, or !ok       : dead -> maxFee if staleUseMaxFee, else v1Fee + stalePremium
+    ///  Always clamped to [minFee, maxFee].
+    /// @param freshFee Fee from v1 + anchor logic. @param v1Fee Plain v1 fee (no anchor).
+    function staleFee(uint24 freshFee, uint24 v1Fee, uint256 ageMs, bool ok, PoolConfig memory cfg)
+        internal
+        pure
+        returns (uint24 fee, uint8 level)
+    {
+        uint256 f;
+        if (!ok || ageMs > cfg.staleHardMs) {
+            level = STALE_DEAD;
+            f = cfg.staleUseMaxFee ? cfg.maxFee : uint256(v1Fee) + cfg.stalePremium;
+        } else if (ageMs > cfg.staleSoftMs) {
+            level = STALE_SOFT;
+            f = freshFee;
+            if (f < cfg.maxFee) {
+                // here staleSoftMs < ageMs <= staleHardMs, so the span is > 0
+                uint256 span = uint256(cfg.staleHardMs) - cfg.staleSoftMs;
+                f += (uint256(cfg.maxFee) - f) * (ageMs - cfg.staleSoftMs) / span;
+            }
+        } else {
+            return (freshFee, STALE_FRESH);
+        }
+        if (f < cfg.minFee) f = cfg.minFee;
+        if (f > cfg.maxFee) f = cfg.maxFee;
+        // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, a uint24
+        fee = uint24(f);
     }
 
     // ---------- helpers ----------

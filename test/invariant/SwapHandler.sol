@@ -41,6 +41,7 @@ contract SwapHandler is Test {
     uint256 public feeOutOfBounds; // charged fee outside [minFee, maxFee]: must stay 0
     uint256 public configChanges;
     uint256 public anchoredSwaps; // swaps priced by the v2 anchor (reason 7)
+    uint256 public staleSwaps; // swaps priced by the v2 stale brake (reason 8)
     bytes public lastBadRevert;
 
     constructor(LPShieldHook hook_, PoolSwapTest router_, PoolKey memory key_, IPriceSource src) {
@@ -107,6 +108,11 @@ contract SwapHandler is Test {
                 ? PoolConfigLibrary.MAX_ANCHOR_ALPHA_BPS
                 : uint32(bound(r >> 8, 1, PoolConfigLibrary.MAX_ANCHOR_ALPHA_BPS));
             cfg.deadbandBps = uint16(bound(r >> 64, 0, 10_000));
+            // v2 stale brake: any valid thresholds; dead = v1 + premium or maxFee.
+            cfg.staleSoftMs = uint32(bound(r >> 96, 0, 10_000));
+            cfg.staleHardMs = uint32(bound(r >> 128, cfg.staleSoftMs == 0 ? 1 : cfg.staleSoftMs, 20_000));
+            cfg.stalePremium = uint24(bound(r >> 160, 0, 50_000));
+            cfg.staleUseMaxFee = (r >> 200) % 2 == 0;
         }
         hook.setPoolConfig(id, cfg);
         configChanges++;
@@ -127,7 +133,8 @@ contract SwapHandler is Test {
         // Half the time a working source, otherwise any of the 6 modes (incl. the broken ones).
         MockPriceSource.Mode mode =
             (seed >> 32) % 2 == 0 ? MockPriceSource.Mode.Ok : MockPriceSource.Mode((seed >> 40) % 6);
-        MockPriceSource(address(priceSource)).set(ref, 0, mode);
+        // Price age: fresh, getting stale or dead (0 .. 20 s).
+        MockPriceSource(address(priceSource)).set(ref, (seed >> 48) % 20_001, mode);
     }
 
     function idle(uint256 seconds_) external {
@@ -144,6 +151,7 @@ contract SwapHandler is Test {
             if (logs[i].emitter == address(hook) && logs[i].topics[0] == LPShieldHook.FeeCharged.selector) {
                 (uint24 fee,, uint8 reason) = abi.decode(logs[i].data, (uint24, bool, uint8));
                 if (reason == FeeMath.REASON_ANCHOR) anchoredSwaps++;
+                if (reason == FeeMath.REASON_STALE) staleSwaps++;
                 bool ok = cfg.enabled ? (fee >= cfg.minFee && fee <= cfg.maxFee) : fee == cfg.baseFee;
                 if (!ok) feeOutOfBounds++;
                 return;

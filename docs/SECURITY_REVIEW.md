@@ -155,6 +155,57 @@ sequencer-attested HyperCore price; see step 12.)
 | **Pool isolation** | Can pool A affect pool B? | No. Config and state are keyed by `PoolId`; tested with two pools on one hook (`test_poolsAreIsolated`). |
 | **Fund safety** | Can the hook hold or move tokens? | No. No `payable`, no `receive`/`fallback`, no transfers, zero deltas, no `*ReturnDelta` permissions. Invariant checks the hook's balances stay 0. |
 
+## v2 addendum (steps 10–12): HyperCore anchor and stale brake
+
+_Added 2026-11-30. Scope: `src/oracles/HyperCorePriceSource.sol`, `src/libraries/HyperCorePriceLib.sol`,
+and the anchor + stale-brake parts of `src/LPShieldHook.sol` and `src/libraries/FeeMath.sol`.
+Still a self-review, and the precompile ABI is provisional (`docs/PRECOMPILE_SPEC.md`)._
+
+### Trust model: the price is sequencer-attested
+
+Elysium's docs say HyperCore market data inside the EVM is "attested by the sequencer, not proven by
+HyperCore": HyperCore publishes no state roots or proofs, so reads come from Elysium's archived copy
+of HyperCore inputs. In plain words, **LP Shield v2 trusts the Elysium sequencer to report HyperCore
+prices and timestamps honestly.** The same sequencer also orders every swap and sets
+`block.timestamp`, so a dishonest sequencer could already hurt any pool on Elysium. v2 adds a new way to
+be wrong, not a new party to trust.
+
+What a wrong or delayed price **can** do:
+- **Wrong price (fresh):** the hook picks the wrong direction as "arbitrage", so swaps in that direction
+  pay more, up to `maxFee`. It **cannot** make any swap pay less than its v1 fee: the anchor is
+  `max(v1, anchor)`. Normal traders could be overcharged until the price is fixed; LP funds are never at
+  risk (the hook holds and moves nothing).
+- **Old price:** the stale brake ramps the fee toward `maxFee` (soft zone), then switches to "dead"
+  pricing. Dead means `v1 + stalePremium`, or `maxFee`; owner's choice. The age comes from HyperCore's own
+  timestamp, never from `block.timestamp`. A sequencer that lies about the data's time defeats this check,
+  which is part of the trust above.
+- **No price** (precompile missing, reverts, returns junk, runs out of gas): treated as dead. Swaps keep
+  working. Tested with five broken-source behaviours, including a gas bomb (capped at 120k gas).
+
+What it **cannot** do:
+- **It can't make a swap revert.** All reads are gas-capped `STATICCALL`s, decoded by hand with range
+  checks. This is covered by fuzz and invariant tests with random prices, ages and broken sources.
+- **It can't push a fee outside `[minFee, maxFee]` or below `baseFee`.** This is covered by an invariant.
+- **It can't move tokens.**
+
+### Findings
+
+| ID | Severity | Title | Status |
+|---|---|---|---|
+| V2-1 | Medium | Splitting one arb into many small swaps lowered its total anchor fee (each chunk saw a smaller gap) | **Fixed in step 11**: a same-second per-direction fee floor. Tested |
+| V2-2 | Low | An anchor-enabled pool with no live price is permanently "dead", so every swap pays v1 + premium (or `maxFee`) | By design. **Keep `anchorAlphaBps = 0` until the precompile is live and step 13 passes** |
+| V2-3 | Low | Stale events only fire when someone swaps; a quiet pool can look fresh in the event log while its price is dead | Acknowledged. Use `previewFee` or the price source's `readBbo` for live status |
+| V2-4 | Low | In premium mode the dead fee (v1 + premium) can be **lower** than the soft-zone fee just before `staleHardMs` (which ramps to `maxFee`) | Acknowledged. Choose `staleUseMaxFee = true` for a smooth curve, or a premium you're happy with |
+| V2-5 | Info | The anti-splitting floor only lasts until the next second; splitting across seconds is still possible | Acknowledged. Doing so gives other arbs the chance to take the trade first |
+| V2-6 | Info | The precompile ABI is a placeholder; if the real ABI differs, reads return `ok = false` (dead), not wrong prices | `docs/PRECOMPILE_SPEC.md`; step 13 fork test before enabling |
+
+### Before enabling the anchor on any pool
+
+- [ ] Real precompile ABI published; `PRECOMPILE_SPEC.md`, `_readBbo` and the mock updated.
+- [ ] Step 13 fork test: HYPE price within 0.5% of a reference, gas measured, timestamps sane.
+- [ ] `staleSoftMs` / `staleHardMs` chosen from observed freshness (docs say ≈150–350 ms); e.g. 1 s / 5 s.
+- [ ] Backtest v2 (step 14) shows it helps LPs.
+
 ## Before mainnet
 
 - [ ] Owner is a multisig (L-2).
