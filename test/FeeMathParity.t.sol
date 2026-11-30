@@ -87,3 +87,75 @@ contract FeeMathParityTest is Test {
         }
     }
 }
+
+/// @notice v2 parity: FeeMath.deviationPips / anchorFee / staleFee vs the Python port
+///         (backtest/fixtures/anchor_vectors.json, made by backtest/gen_anchor_vectors.py).
+contract AnchorParityTest is Test {
+    string json;
+
+    function setUp() public {
+        json = vm.readFile(string.concat(vm.projectRoot(), "/backtest/fixtures/anchor_vectors.json"));
+    }
+
+    struct Cols {
+        uint256[] p;
+        uint256[] m;
+        uint256[] z;
+        uint256[] dev;
+        uint256[] af;
+        uint256[] applies;
+        uint256[] fresh;
+        uint256[] v1;
+        uint256[] age;
+        uint256[] ok;
+        uint256[] sf;
+        uint256[] lvl;
+    }
+
+    function _cols() internal view returns (Cols memory c) {
+        c.p = vm.parseJsonUintArray(json, ".p");
+        c.m = vm.parseJsonUintArray(json, ".m");
+        c.z = vm.parseJsonUintArray(json, ".z");
+        c.dev = vm.parseJsonUintArray(json, ".devPips");
+        c.af = vm.parseJsonUintArray(json, ".anchorFee");
+        c.applies = vm.parseJsonUintArray(json, ".anchorApplies");
+        c.fresh = vm.parseJsonUintArray(json, ".freshFee");
+        c.v1 = vm.parseJsonUintArray(json, ".v1Fee");
+        c.age = vm.parseJsonUintArray(json, ".age");
+        c.ok = vm.parseJsonUintArray(json, ".ok");
+        c.sf = vm.parseJsonUintArray(json, ".staleFee");
+        c.lvl = vm.parseJsonUintArray(json, ".staleLevel");
+    }
+
+    function _cfg(uint256 i) internal view returns (PoolConfig memory cfg) {
+        uint256[] memory r = vm.parseJsonUintArray(json, string.concat(".cfg", vm.toString(i)));
+        cfg.minFee = uint24(r[0]);
+        cfg.baseFee = uint24(r[1]);
+        cfg.maxFee = uint24(r[2]);
+        cfg.emaAlphaBps = 100;
+        cfg.priceSource = IPriceSource(address(0xBEEF));
+        cfg.enabled = true;
+        cfg.anchorAlphaBps = uint32(r[3]);
+        cfg.deadbandBps = uint16(r[4]);
+        cfg.staleSoftMs = uint32(r[5]);
+        cfg.staleHardMs = uint32(r[6]);
+        cfg.stalePremium = uint24(r[7]);
+        cfg.staleUseMaxFee = r[8] == 1;
+    }
+
+    function test_pythonAnchorPortMatchesSolidity() public view {
+        uint256 n = vm.parseJsonUint(json, ".n");
+        Cols memory c = _cols();
+        for (uint256 i; i < n; i++) {
+            PoolConfig memory cfg = _cfg(i);
+            string memory tag = string.concat(" case ", vm.toString(i));
+            assertEq(FeeMath.deviationPips(c.p[i], c.m[i]), c.dev[i], string.concat("dev", tag));
+            (uint24 af, bool applies) = FeeMath.anchorFee(c.p[i], c.m[i], c.z[i] == 1, cfg);
+            assertEq(applies, c.applies[i] == 1, string.concat("applies", tag));
+            assertEq(af, c.af[i], string.concat("anchorFee", tag));
+            (uint24 sf, uint8 lvl) = FeeMath.staleFee(uint24(c.fresh[i]), uint24(c.v1[i]), c.age[i], c.ok[i] == 1, cfg);
+            assertEq(sf, c.sf[i], string.concat("staleFee", tag));
+            assertEq(lvl, c.lvl[i], string.concat("staleLevel", tag));
+        }
+    }
+}

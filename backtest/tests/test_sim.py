@@ -71,3 +71,68 @@ class FeeMathTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriceAwareTraderTests(unittest.TestCase):
+    def test_price_aware_traders_exploit_a_stale_pool(self):
+        """A pool with a fee too high for arbs lags the market. Price-aware traders (like aggregators) use it
+        when its stale price is a better deal than the market, which costs LPs money. Price-blind traders
+        just see a 3% fee and stay away, so the old model hides this cost."""
+        c = ramp(80.0, 50.0, 200)  # falling market: the lagging pool stays too expensive -> good place to SELL
+        blind = simulate(c, 60, StaticFee(30000), Params(seed=2))
+        aware = simulate(c, 60, StaticFee(30000), Params(seed=2, price_aware_traders=True))
+        self.assertGreater(aware.noise_volume_usd, blind.noise_volume_usd)
+        self.assertGreater(aware.noise_mtm_usd, 0, "LPs lose to traders picking off the stale price")
+
+
+class V2Tests(unittest.TestCase):
+    """v2 (HyperCore anchor) in the simulator."""
+
+    @staticmethod
+    def _v2(alpha=5000, band=0, **kw):
+        base = fm.Config(0, 3000, 30000, 10000, 0, 30)
+        return fm.V2Config(base, alpha, band, kw.get("soft", 1000), kw.get("hard", 5000), kw.get("prem", 2000), False)
+
+    def test_anchor_off_equals_v1(self):
+        from lpshield.sim import LPShieldV2Fee
+        p = Params(seed=3, outages_per_day=0)
+        c = ramp(50.0, 70.0, 300)
+        v1 = simulate(c, 60, LPShieldFee(fm.Config(0, 3000, 30000, 10000, 0, 30)), p)
+        v2 = simulate(c, 60, LPShieldV2Fee(self._v2(alpha=0)), p)
+        self.assertAlmostEqual(v1.pnl_vs_hodl, v2.pnl_vs_hodl, places=6)
+
+    def test_fast_arbs_beat_the_feed(self):
+        from lpshield.sim import LPShieldV2Fee
+        p = Params(seed=3, outages_per_day=0, arb_latency_ms=(0, 0), data_delay_ms=(150, 350))
+        # deadband >= base fee (0.30%): the pool resting at the edge of its fee band isn't a "gap"
+        r = simulate(ramp(50.0, 70.0, 300), 60, LPShieldV2Fee(self._v2(band=35)), p)
+        self.assertEqual(r.arb_anchored, 0, "arb lands before the feed shows the move -> hook can't see the gap")
+
+    def test_zero_deadband_charges_the_fee_band_itself(self):
+        """Lesson from building this: with deadband 0 the leftover gap after every arb (= the fee band)
+        is charged again, even when the hook never sees the real move. Deadband should be >= base fee."""
+        from lpshield.sim import LPShieldV2Fee
+        p = Params(seed=3, outages_per_day=0, arb_latency_ms=(0, 0), data_delay_ms=(150, 350))
+        r = simulate(ramp(50.0, 70.0, 300), 60, LPShieldV2Fee(self._v2(band=0)), p)
+        self.assertGreater(r.arb_anchored, 0)
+
+    def test_slow_arbs_get_charged(self):
+        from lpshield.sim import LPShieldV2Fee
+        p = Params(seed=3, outages_per_day=0, arb_latency_ms=(400, 400), data_delay_ms=(150, 350))
+        r = simulate(ramp(50.0, 70.0, 300), 60, LPShieldV2Fee(self._v2(band=35)), p)
+        self.assertGreater(r.arb_anchored, 0)
+        v1 = simulate(ramp(50.0, 70.0, 300), 60, LPShieldFee(fm.Config(0, 3000, 30000, 10000, 0, 30)), p)
+        self.assertGreater(r.avg_arb_fee, v1.avg_arb_fee, "arbs pay more when the hook sees the gap")
+
+    def test_feed_outage_age_grows(self):
+        from lpshield.sim import Feed
+        p = Params(seed=1, outages_per_day=50)
+        f = Feed(ramp(50.0, 70.0, 300), 60, p)
+        self.assertGreater(len(f.out_start), 0)
+        s, e = f.out_start[0], f.out_end[0]
+        _, age1, _ = f.read(s + 1000, 200)
+        _, age2, _ = f.read(min(e - 1, s + 1500), 200)
+        self.assertGreaterEqual(age2, age1)
+        self.assertEqual(age1, 1200)
+        _, age_normal, _ = f.read(e + 10, 200)
+        self.assertEqual(age_normal, 200)

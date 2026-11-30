@@ -18,7 +18,7 @@ arbitrage.
 | Backtest | ⚠️ v1 beats a static 0.30% fee, **but a plain static fee at its average level (~0.50%) does as well or better**. See `docs/BACKTEST_V1.md` |
 | Testnet | Uniswap v4 isn't officially on Elysium testnet. Scripts rehearsed on local chains and on a fork of mainnet |
 | Mainnet | **Proposal only**: one small kHYPE/WHYPE pilot pool, waiting for approval (`docs/MAINNET_PILOT.md`) |
-| v2 (HyperCore price anchor) | 🚧 In progress: price source (step 10), anchor fee (step 11) and stale brake (step 12) built and tested against a mock. The real precompile ABI isn't published yet (`docs/PRECOMPILE_SPEC.md`) |
+| v2 (HyperCore price anchor) | 🚧 Built and tested against a mock (steps 10–12). Backtest (step 14): **beats the best fixed fee by ~0.2% of the pool/month**, but only if arbitrage trades are slower than the HyperCore feed (`docs/BACKTEST_V2.md`). Waiting for the real precompile (ABI unpublished) to measure that |
 
 ## How it works (one paragraph)
 
