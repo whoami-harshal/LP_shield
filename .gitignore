@@ -22,3 +22,6 @@ Thumbs.db
 
 # Local anvil rehearsal (not a real deployment)
 deployments/31337.json
+
+# Personal drafts (not part of the project)
+propamm-*.md
