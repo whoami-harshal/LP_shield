@@ -301,4 +301,35 @@ contract HyperCorePriceSourceTest is Test {
     function testFuzz_lib_neverReverts(uint256 px, uint8 pxDec, uint8 d0, uint8 d1, bool base0) public pure {
         HyperCorePriceLib.toPriceX96(px, pxDec, d0, d1, base0);
     }
+
+    // ===================================================== Core depth (graduation)
+
+    function test_depth_thinnerSide() public {
+        core.setDepth(HYPE, 1200, 800);
+        (uint256 d, bool ok) = src.getCoreDepth(keyHypeUsdc, 50);
+        assertTrue(ok);
+        assertEq(d, 800, "the thinner side counts");
+    }
+
+    function test_depth_failuresAreNotOk() public {
+        core.setDepth(HYPE, 1200, 800);
+        MockCoreRead.Mode[3] memory modes =
+            [MockCoreRead.Mode.Revert, MockCoreRead.Mode.Short, MockCoreRead.Mode.Garbage];
+        for (uint256 i; i < modes.length; i++) {
+            core.setMode(modes[i]);
+            (uint256 d, bool ok) = src.getCoreDepth(keyHypeUsdc, 50);
+            assertFalse(ok);
+            assertEq(d, 0);
+        }
+        core.setMode(MockCoreRead.Mode.Normal);
+        (, bool ok2) = src.getCoreDepth(_key(address(1), address(2)), 50);
+        assertFalse(ok2, "unconfigured pool");
+    }
+
+    function testFuzz_depth_neverReverts(uint256 bid, uint256 ask, uint16 bps, uint8 mode) public {
+        core.setDepth(HYPE, bid, ask);
+        core.setMode(MockCoreRead.Mode(bound(mode, 0, 5)));
+        (uint256 d, bool ok) = src.getCoreDepth(keyHypeUsdc, bps);
+        if (ok) assertEq(d, bid < ask ? bid : ask);
+    }
 }

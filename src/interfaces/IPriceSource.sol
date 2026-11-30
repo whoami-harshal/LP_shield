@@ -17,4 +17,10 @@ interface IPriceSource {
         external
         view
         returns (uint256 priceX96, uint256 dataAgeMs, bool ok);
+
+    /// @notice How much liquidity the reference market has near its mid price (used before switching the
+    ///         v2 anchor on: "graduation"). Units are the source's own (for HyperCore: base-asset size).
+    /// @param key The pool asking. @param withinBps Count orders within +/- this many bps of mid.
+    /// @return depth The thinner side (bid or ask) within the band. @return ok True only if usable.
+    function getCoreDepth(PoolKey calldata key, uint16 withinBps) external view returns (uint256 depth, bool ok);
 }

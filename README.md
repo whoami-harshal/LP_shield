@@ -40,6 +40,11 @@ it pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`. Other swaps 
 - **Stale brake:** if HyperCore's price is older than `staleSoftMs`, the fee ramps toward `maxFee`.
   Past `staleHardMs`, or with no price at all, every swap pays `v1 + stalePremium` (or `maxFee`).
   `StaleModeChanged` is emitted on each change. Trust model: `docs/SECURITY_REVIEW.md` (v2 addendum).
+- **Graduation (launchpad tokens):** a new token has no HyperCore market, so its pool runs pure v1 and doesn't
+  even read a price. Once the token lists on Core, the owner calls `startGraduation(poolId)`. It only works if
+  Core depth ≥ `minCoreDepth` (within `depthBps` of mid) and the price is fresh. Over `graduationDuration` the
+  fee then moves smoothly from the v1 fee to the full v2 fee, never below v1. `cancelGraduation` goes back to
+  v1 instantly. `graduationStatus(poolId)` shows the start time and the current weight.
 
 ## Repository
 

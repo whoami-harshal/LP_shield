@@ -43,7 +43,10 @@ library MainnetPoolConfig {
             staleSoftMs: 0,
             staleHardMs: 0,
             stalePremium: 0,
-            staleUseMaxFee: false
+            staleUseMaxFee: false,
+            graduationDuration: 0,
+            minCoreDepth: 0,
+            depthBps: 0
         });
     }
 }

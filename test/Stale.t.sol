@@ -18,7 +18,23 @@ import {MockPriceSource} from "./mocks/MockPriceSource.sol";
 contract StaleMathTest is Test {
     function _cfg(uint32 soft, uint32 hard, uint24 premium, bool useMax) internal pure returns (PoolConfig memory) {
         return PoolConfig(
-            100, 500, 10_000, 0, 0, 100, IPriceSource(address(0xBEEF)), true, 10_000, 10, soft, hard, premium, useMax
+            100,
+            500,
+            10_000,
+            0,
+            0,
+            100,
+            IPriceSource(address(0xBEEF)),
+            true,
+            10_000,
+            10,
+            soft,
+            hard,
+            premium,
+            useMax,
+            0,
+            0,
+            0
         );
     }
 
@@ -127,6 +143,9 @@ contract StaleHookTest is HookTestBase {
         _initAndAddLiquidity();
         // Reference 2% above the pool: buying token0 (oneForZero) is the arb. Fresh: 200 ms old.
         oracle.set(102 * Q96 / 100, 200, MockPriceSource.Mode.Ok);
+        // Core market is listed and deep enough -> graduate instantly (graduationDuration = 0).
+        oracle.setDepth(1, true);
+        hook.startGraduation(poolId);
     }
 
     function _staleCfg(bool useMax) internal view returns (PoolConfig memory c) {

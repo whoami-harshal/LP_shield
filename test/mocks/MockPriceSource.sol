@@ -19,6 +19,18 @@ contract MockPriceSource is IPriceSource {
     uint256 public price;
     uint256 public age;
     Mode public mode;
+    uint256 public depth;
+    bool public depthOk;
+
+    function setDepth(uint256 depth_, bool ok_) external {
+        depth = depth_;
+        depthOk = ok_;
+    }
+
+    function getCoreDepth(PoolKey calldata, uint16) external view returns (uint256, bool) {
+        if (mode == Mode.Revert) revert("broken");
+        return (depth, depthOk);
+    }
 
     function set(uint256 price_, uint256 age_, Mode mode_) external {
         price = price_;

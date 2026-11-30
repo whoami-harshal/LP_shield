@@ -24,6 +24,8 @@ contract HyperCorePriceSource is IPriceSource, Ownable2Step {
 
     /// PROVISIONAL selector: bbo(uint32 assetIndex) -> (uint64 bid, uint64 ask, uint64 coreBlock, uint64 coreTimeMs)
     bytes4 public constant BBO_SELECTOR = bytes4(keccak256("bbo(uint32)"));
+    /// PROVISIONAL selector: depth(uint32 assetIndex, uint16 bps) -> (uint64 bidSz, uint64 askSz)
+    bytes4 public constant DEPTH_SELECTOR = bytes4(keccak256("depth(uint32,uint16)"));
     /// Max gas a single precompile read may use. A BBO read is cheap per the docs; this stops a broken
     /// or hostile target from eating the swap's gas.
     uint256 public constant READ_GAS_CAP = 50_000;
@@ -113,6 +115,16 @@ contract HyperCorePriceSource is IPriceSource, Ownable2Step {
         dataAgeMs = nowMs > coreTimeMs ? nowMs - coreTimeMs : 0;
     }
 
+    /// @inheritdoc IPriceSource
+    /// @dev Depth = the thinner of bid/ask size within +/- withinBps of mid, in HyperCore size units.
+    function getCoreDepth(PoolKey calldata key, uint16 withinBps) external view returns (uint256 depth, bool ok) {
+        AssetConfig memory a = _assets[key.toId()];
+        if (!a.enabled) return (0, false);
+        (bool read, uint256 bidSz, uint256 askSz) = _readDepth(a.assetIndex, withinBps);
+        if (!read) return (0, false);
+        return (bidSz < askSz ? bidSz : askSz, true);
+    }
+
     /// @notice Raw read for debugging / fork tests (step 13). Never reverts.
     function readBbo(uint32 assetIndex)
         external
@@ -152,6 +164,31 @@ contract HyperCorePriceSource is IPriceSource, Ownable2Step {
             return (false, 0, 0, 0, 0);
         }
         if (!ok) return (false, 0, 0, 0, 0);
+    }
+
+    /// @dev PROVISIONAL ENCODING (docs/PRECOMPILE_SPEC.md). Same safety as _readBbo: gas-capped STATICCALL,
+    ///      copies only 2 words, both must fit in uint64. Any failure -> ok = false.
+    function _readDepth(uint32 assetIndex, uint16 withinBps)
+        internal
+        view
+        returns (bool ok, uint256 bidSz, uint256 askSz)
+    {
+        address target = precompile;
+        bytes4 sel = DEPTH_SELECTOR;
+        uint256 cap = READ_GAS_CAP;
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            mstore(ptr, sel)
+            mstore(add(ptr, 4), assetIndex)
+            mstore(add(ptr, 36), withinBps)
+            let success := staticcall(cap, target, ptr, 68, ptr, 64)
+            if and(success, iszero(lt(returndatasize(), 64))) {
+                bidSz := mload(ptr)
+                askSz := mload(add(ptr, 32))
+                ok := 1
+            }
+        }
+        if (!ok || (bidSz | askSz) > type(uint64).max) return (false, 0, 0);
     }
 
     function _decimals(Currency c) internal view returns (uint8 d) {

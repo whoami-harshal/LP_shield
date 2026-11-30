@@ -245,6 +245,37 @@ library FeeMath {
         fee = uint24(f);
     }
 
+    // =====================================================================
+    // Graduation (launchpad tokens): ramp the anchor in after a Core listing
+    // =====================================================================
+
+    /// @notice Anchor weight in bps (0..10000) at `nowTs`, for a graduation that started at `start`
+    ///         (0 = not started) and ramps over `duration` seconds (0 = instant).
+    function graduationWeightBps(uint256 start, uint256 duration, uint256 nowTs) internal pure returns (uint256) {
+        if (start == 0) return 0;
+        if (duration == 0) return BPS;
+        uint256 elapsed = nowTs > start ? nowTs - start : 0;
+        if (elapsed >= duration) return BPS;
+        return elapsed * BPS / duration;
+    }
+
+    /// @notice Fee between the plain v1 fee (weight 0) and the full v2 fee (weight 100%), clamped to the pool's
+    ///         bounds. The full v2 fee is never below v1, so neither is the blend.
+    function blendFee(uint24 v1Fee, uint24 fullFee, uint256 weightBps, PoolConfig memory cfg)
+        internal
+        pure
+        returns (uint24)
+    {
+        if (weightBps > BPS) weightBps = BPS;
+        uint256 f = fullFee >= v1Fee
+            ? uint256(v1Fee) + (uint256(fullFee) - v1Fee) * weightBps / BPS
+            : uint256(v1Fee) - (uint256(v1Fee) - fullFee) * weightBps / BPS;
+        if (f < cfg.minFee) f = cfg.minFee;
+        if (f > cfg.maxFee) f = cfg.maxFee;
+        // forge-lint: disable-next-line(unsafe-typecast) -- f <= cfg.maxFee, a uint24
+        return uint24(f);
+    }
+
     // ---------- helpers ----------
 
     function _elapsed(uint40 last, uint256 nowTs) private pure returns (uint256) {

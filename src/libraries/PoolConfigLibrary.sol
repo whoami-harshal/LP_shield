@@ -40,6 +40,13 @@ struct PoolConfig {
     uint24 stalePremium;
     /// ... or, if true, simply maxFee.
     bool staleUseMaxFee;
+    /// Graduation (launchpad tokens): seconds over which the anchor's weight ramps 0 -> 100% after
+    /// startGraduation. 0 = switch on instantly. Before startGraduation the pool is pure v1.
+    uint32 graduationDuration;
+    /// Graduation: the reference market (HyperCore) must have at least this much depth to start.
+    uint128 minCoreDepth;
+    /// Graduation: depth is measured within +/- this many bps of mid.
+    uint16 depthBps;
 }
 
 /// @title PoolConfigLibrary
@@ -60,6 +67,9 @@ library PoolConfigLibrary {
     error ImbalanceMultAboveVolMult(uint32 volMult, uint32 imbalanceMult);
     error AnchorParamsInvalid(uint32 anchorAlphaBps, uint16 deadbandBps);
     error StaleParamsInvalid(uint32 staleSoftMs, uint32 staleHardMs, uint24 stalePremium);
+    error GraduationParamsInvalid(uint32 graduationDuration, uint16 depthBps);
+
+    uint32 internal constant MAX_GRADUATION_DURATION = 365 days;
 
     /// @dev Up to 10x the gap. Higher makes no sense: the fee is capped at maxFee anyway.
     uint32 internal constant MAX_ANCHOR_ALPHA_BPS = 100_000;
@@ -89,6 +99,9 @@ library PoolConfigLibrary {
                 || (cfg.anchorAlphaBps != 0 && cfg.staleHardMs == 0)
         ) {
             revert StaleParamsInvalid(cfg.staleSoftMs, cfg.staleHardMs, cfg.stalePremium);
+        }
+        if (cfg.graduationDuration > MAX_GRADUATION_DURATION || cfg.depthBps > BPS) {
+            revert GraduationParamsInvalid(cfg.graduationDuration, cfg.depthBps);
         }
     }
 }

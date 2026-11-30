@@ -35,13 +35,30 @@ contract LPShieldInvariantTest is HookTestBase {
             ZERO_BYTES
         );
 
-        handler = new SwapHandler(hook, swapRouter, poolKey, new MockPriceSource());
+        MockPriceSource oracle = new MockPriceSource();
+        handler = new SwapHandler(hook, swapRouter, poolKey, oracle);
+
+        // Start every run from a graduating v2 pool (10-minute ramp), so the anchor, stale brake and
+        // graduation paths all get exercised; the handler can cancel / re-graduate / reconfigure from here.
+        PoolConfig memory cfg = hook.getPoolConfig(poolId);
+        cfg.priceSource = oracle;
+        cfg.anchorAlphaBps = 5000;
+        cfg.deadbandBps = 30;
+        cfg.staleSoftMs = 1000;
+        cfg.staleHardMs = 5000;
+        cfg.stalePremium = 2000;
+        cfg.graduationDuration = 600;
+        hook.setPoolConfig(poolId, cfg);
+        oracle.set(1 << 96, 100, MockPriceSource.Mode.Ok);
+        oracle.setDepth(1, true);
+        hook.startGraduation(poolId);
+
         hook.transferOwnership(address(handler));
         handler.claimOwnership();
 
         targetContract(address(handler));
         // Only the real actions (swap listed 3x so most calls are swaps).
-        bytes4[] memory sels = new bytes4[](7);
+        bytes4[] memory sels = new bytes4[](10);
         sels[0] = SwapHandler.swap.selector;
         sels[1] = SwapHandler.swap.selector;
         sels[2] = SwapHandler.swap.selector;
@@ -49,6 +66,9 @@ contract LPShieldInvariantTest is HookTestBase {
         sels[4] = SwapHandler.toggleEnabled.selector;
         sels[5] = SwapHandler.idle.selector;
         sels[6] = SwapHandler.setOracle.selector;
+        sels[7] = SwapHandler.startGraduation.selector;
+        sels[8] = SwapHandler.cancelGraduation.selector;
+        sels[9] = SwapHandler.startGraduation.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sels}));
     }
 
@@ -106,5 +126,6 @@ contract LPShieldInvariantTest is HookTestBase {
         console2.log("config changes    ", handler.configChanges());
         console2.log("anchor-priced     ", handler.anchoredSwaps());
         console2.log("stale-priced      ", handler.staleSwaps());
+        console2.log("graduations       ", handler.graduations());
     }
 }

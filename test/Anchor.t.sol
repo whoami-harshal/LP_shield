@@ -21,7 +21,7 @@ contract AnchorMathTest is Test {
 
     function _cfg(uint32 alpha, uint16 band) internal pure returns (PoolConfig memory c) {
         c = PoolConfig(
-            100, 500, 30_000, 0, 0, 100, IPriceSource(address(0xBEEF)), true, alpha, band, 1000, 5000, 0, false
+            100, 500, 30_000, 0, 0, 100, IPriceSource(address(0xBEEF)), true, alpha, band, 1000, 5000, 0, false, 0, 0, 0
         );
     }
 
@@ -132,6 +132,9 @@ contract AnchorHookTest is HookTestBase {
         _initAndAddLiquidity();
         // Reference 2% ABOVE the pool (pool = 1.0): buying token0 (oneForZero) is the arb.
         oracle.set(102 * Q96 / 100, 200, MockPriceSource.Mode.Ok);
+        // Core market is listed and deep enough -> graduate instantly (graduationDuration = 0).
+        oracle.setDepth(1, true);
+        hook.startGraduation(poolId);
     }
 
     function _anchorCfg() internal view returns (PoolConfig memory c) {

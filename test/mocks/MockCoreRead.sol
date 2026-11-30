@@ -22,6 +22,11 @@ contract MockCoreRead {
     }
 
     mapping(uint32 => Book) public books;
+    mapping(uint32 => uint256[2]) public depths; // (bidSz, askSz)
+
+    function setDepth(uint32 asset, uint256 bidSz, uint256 askSz) external {
+        depths[asset] = [bidSz, askSz];
+    }
     Mode public mode;
     uint32 public lastAsset;
 
@@ -34,9 +39,16 @@ contract MockCoreRead {
     }
 
     fallback(bytes calldata data) external returns (bytes memory) {
+        Mode m = mode;
+        if (data.length == 68 && bytes4(data[:4]) == bytes4(keccak256("depth(uint32,uint16)"))) {
+            if (m == Mode.Revert) revert("stale");
+            uint256[2] memory d = depths[uint32(uint256(bytes32(data[4:36])))];
+            if (m == Mode.Garbage) return abi.encode(type(uint256).max, d[1]);
+            if (m == Mode.Short) return abi.encode(d[0]);
+            return abi.encode(d[0], d[1]);
+        }
         require(data.length == 36 && bytes4(data[:4]) == bytes4(keccak256("bbo(uint32)")), "bad call");
         uint32 asset = uint32(uint256(bytes32(data[4:36])));
-        Mode m = mode;
         if (m == Mode.Revert) revert("stale");
         if (m == Mode.GasBomb) {
             while (true) {}

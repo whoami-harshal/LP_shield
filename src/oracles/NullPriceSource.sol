@@ -12,4 +12,9 @@ contract NullPriceSource is IPriceSource {
     function getReferencePrice(PoolKey calldata) external pure returns (uint256 priceX96, uint256 dataAgeMs, bool ok) {
         return (0, type(uint256).max, false);
     }
+
+    /// @inheritdoc IPriceSource
+    function getCoreDepth(PoolKey calldata, uint16) external pure returns (uint256 depth, bool ok) {
+        return (0, false);
+    }
 }

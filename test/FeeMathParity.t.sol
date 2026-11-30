@@ -57,7 +57,10 @@ contract FeeMathParityTest is Test {
             staleSoftMs: 0,
             staleHardMs: 0,
             stalePremium: 0,
-            staleUseMaxFee: false
+            staleUseMaxFee: false,
+            graduationDuration: 0,
+            minCoreDepth: 0,
+            depthBps: 0
         });
         k.ticks = vm.parseJsonIntArray(json, _key(c, "ticks"));
         k.times = vm.parseJsonUintArray(json, _key(c, "times"));

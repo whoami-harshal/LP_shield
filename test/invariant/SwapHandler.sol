@@ -42,6 +42,7 @@ contract SwapHandler is Test {
     uint256 public configChanges;
     uint256 public anchoredSwaps; // swaps priced by the v2 anchor (reason 7)
     uint256 public staleSwaps; // swaps priced by the v2 stale brake (reason 8)
+    uint256 public graduations; // successful startGraduation calls
     bytes public lastBadRevert;
 
     constructor(LPShieldHook hook_, PoolSwapTest router_, PoolKey memory key_, IPriceSource src) {
@@ -113,9 +114,24 @@ contract SwapHandler is Test {
             cfg.staleHardMs = uint32(bound(r >> 128, cfg.staleSoftMs == 0 ? 1 : cfg.staleSoftMs, 20_000));
             cfg.stalePremium = uint24(bound(r >> 160, 0, 50_000));
             cfg.staleUseMaxFee = (r >> 200) % 2 == 0;
+            // Graduation: instant, or ramping over up to 1 hour.
+            cfg.graduationDuration = (r >> 210) % 2 == 0 ? 0 : uint32(bound(r >> 212, 1, 3600));
+            cfg.minCoreDepth = uint128(bound(r >> 228, 0, 100));
+            cfg.depthBps = uint16(bound(r >> 240, 0, 10_000));
         }
         hook.setPoolConfig(id, cfg);
         configChanges++;
+    }
+
+    /// Owner tries to graduate the pool (may be refused: depth too low, price stale, etc. - that's fine).
+    function startGraduation() external {
+        try hook.startGraduation(id) {
+            graduations++;
+        } catch {}
+    }
+
+    function cancelGraduation() external {
+        hook.cancelGraduation(id);
     }
 
     function toggleEnabled() external {
@@ -134,7 +150,10 @@ contract SwapHandler is Test {
         MockPriceSource.Mode mode =
             (seed >> 32) % 2 == 0 ? MockPriceSource.Mode.Ok : MockPriceSource.Mode((seed >> 40) % 6);
         // Price age: fresh, getting stale or dead (0 .. 20 s).
-        MockPriceSource(address(priceSource)).set(ref, (seed >> 48) % 20_001, mode);
+        // Price age: half the time fresh (< 1 s), otherwise anything up to 20 s (stale / dead).
+        uint256 age = (seed >> 96) % 2 == 0 ? (seed >> 48) % 1000 : (seed >> 48) % 20_001;
+        MockPriceSource(address(priceSource)).set(ref, age, mode);
+        MockPriceSource(address(priceSource)).setDepth((seed >> 64) % 200, (seed >> 80) % 4 != 0);
     }
 
     function idle(uint256 seconds_) external {

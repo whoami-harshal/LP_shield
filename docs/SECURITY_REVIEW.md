@@ -199,6 +199,19 @@ What it **cannot** do:
 | V2-5 | Info | The anti-splitting floor only lasts until the next second; splitting across seconds is still possible | Acknowledged. Doing so gives other arbs the chance to take the trade first |
 | V2-6 | Info | The precompile ABI is a placeholder; if the real ABI differs, reads return `ok = false` (dead), not wrong prices | `docs/PRECOMPILE_SPEC.md`; step 13 fork test before enabling |
 
+### Graduation (step 15)
+
+- **Before graduation the pool is exactly v1.** No price-source call is made, so a missing or broken Core
+  feed for an unlisted token can't affect it. Tested with a reverting source.
+- **`startGraduation` is owner-only** and refuses unless Core depth ≥ `minCoreDepth` and the price is
+  fresh. Depth and price come from the same sequencer-attested feed (same trust as above). The owner can
+  always `cancelGraduation` back to v1.
+- **During the ramp** the fee is `v1 + weight × (full v2 − v1)`. The full v2 fee is never below v1, so the
+  blend isn't either. Covered by fuzz tests, an every-stage fuzz test and the invariant suite, whose handler
+  now starts and cancels graduation at random.
+- **Info (G-1):** depth is checked only at the start. If Core liquidity later dries up, the anchor stays on;
+  the stale brake and `cancelGraduation` are the safety valves.
+
 ### Before enabling the anchor on any pool
 
 - [ ] Real precompile ABI published; `PRECOMPILE_SPEC.md`, `_readBbo` and the mock updated.

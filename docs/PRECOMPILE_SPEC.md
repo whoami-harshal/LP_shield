@@ -46,6 +46,17 @@ Source: [elysium.kinetiq.xyz/docs/hypercore-market-data](https://elysium.kinetiq
 //   coreTimeMs    : HyperCore block time, Unix milliseconds
 ```
 
+A second provisional call, used only by `startGraduation` (step 15) to check the Core market is deep
+enough:
+
+```solidity
+// input : abi.encodeWithSelector(bytes4(keccak256("depth(uint32,uint16)")), uint32 assetIndex, uint16 withinBps)
+// output: abi.encode(uint64 bidSz, uint64 askSz)  // total size within +/- withinBps of mid, HyperCore size units
+// getCoreDepth returns min(bidSz, askSz) (the thinner side); any failure -> ok = false.
+```
+
+Elysium's docs list "depth within ±bps of mid" among the precompile's features, but not its call format.
+
 How `HyperCorePriceSource` uses it:
 - `ok = false` if:
   - the call fails or runs out of its gas cap;
@@ -83,7 +94,8 @@ If the tokens were the other way round (USDC = token0): `priceX96 = 126765060022
 
 1. Update sections 2–3 of this file with the official address, signature, decimals, time unit and an
    example response.
-2. `src/oracles/HyperCorePriceSource.sol` → `_readBbo` (selector and decoding) and `BBO_SELECTOR`.
+2. `src/oracles/HyperCorePriceSource.sol` → `_readBbo` / `_readDepth` (selectors and decoding),
+   `BBO_SELECTOR` / `DEPTH_SELECTOR`.
 3. `test/mocks/MockCoreRead.sol` → match the real encoding.
 4. Run step 13: a fork test against the live precompile. HYPE must be within 0.5% of a reference price,
    and gas must be measured.

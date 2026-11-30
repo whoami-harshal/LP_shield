@@ -51,6 +51,8 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
         uint24 zeroForOne;
         uint24 oneForZero;
         uint8 staleLevel;
+        /// Graduation start (0 = not graduated: pure v1, the anchor is ignored). See startGraduation.
+        uint40 graduationStart;
     }
 
     /// Result of pricing a swap.
@@ -72,10 +74,18 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
     /// v2: the pool's reference price moved between fresh (0), getting stale (1) and dead (2).
     /// Emitted by the first swap that sees the change (no swaps = no event).
     event StaleModeChanged(PoolId indexed poolId, uint8 fromLevel, uint8 toLevel, uint256 dataAgeMs);
+    /// Graduation: the anchor starts ramping in over `duration` seconds (reference market had `coreDepth`).
+    event GraduationStarted(PoolId indexed poolId, uint32 duration, uint256 coreDepth);
+    event GraduationCancelled(PoolId indexed poolId);
 
     error NotDynamicFee();
     error CreatorNotAllowed(address creator);
     error PoolNotConfigured(PoolId poolId);
+    error PoolNotInitialized(PoolId poolId);
+    error AnchorNotConfigured(PoolId poolId);
+    error AlreadyGraduating(PoolId poolId);
+    error CoreDepthTooLow(uint256 depth, uint256 minDepth);
+    error ReferencePriceUnavailable(PoolId poolId);
 
     constructor(IPoolManager _poolManager, address initialOwner) BaseHook(_poolManager) LPShieldConfig(initialOwner) {}
 
@@ -89,9 +99,51 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
         emit PoolCreatorSet(creator, allowed);
     }
 
+    /// @notice Graduation (launchpad tokens): once the token trades on HyperCore with enough depth, start
+    ///         ramping the v2 anchor in, from 0% to 100% over `graduationDuration`. Before this the pool is
+    ///         pure v1. Owner only. Refuses unless the pool is initialized, has an anchor config, isn't already
+    ///         graduating, the reference market has >= minCoreDepth within depthBps, and the price is fresh.
+    function startGraduation(PoolId poolId) external onlyOwner {
+        PoolKey memory key = _poolKeys[poolId];
+        if (address(key.hooks) != address(this)) revert PoolNotInitialized(poolId);
+        PoolConfig memory cfg = _poolConfig[poolId];
+        if (!cfg.enabled || cfg.anchorAlphaBps == 0) revert AnchorNotConfigured(poolId);
+        AnchorState memory st = _anchorState[poolId];
+        if (st.graduationStart != 0) revert AlreadyGraduating(poolId);
+
+        uint256 depth;
+        bool ok;
+        try cfg.priceSource.getCoreDepth(key, cfg.depthBps) returns (uint256 d, bool o) {
+            (depth, ok) = (d, o);
+        } catch {}
+        if (!ok || depth < cfg.minCoreDepth) revert CoreDepthTooLow(depth, cfg.minCoreDepth);
+        (, uint256 age, bool priceOk) = _referencePrice(cfg, key);
+        if (!priceOk || age > cfg.staleHardMs) revert ReferencePriceUnavailable(poolId);
+
+        // forge-lint: disable-next-line(unsafe-typecast) -- block.timestamp fits uint40 until year 36812
+        st.graduationStart = uint40(block.timestamp);
+        _anchorState[poolId] = st;
+        emit GraduationStarted(poolId, cfg.graduationDuration, depth);
+    }
+
+    /// @notice Emergency: back to pure v1 (anchor ignored) until startGraduation is called again. Owner only.
+    function cancelGraduation(PoolId poolId) external onlyOwner {
+        AnchorState memory st = _anchorState[poolId];
+        st.graduationStart = 0;
+        st.staleLevel = FeeMath.STALE_FRESH;
+        _anchorState[poolId] = st;
+        emit GraduationCancelled(poolId);
+    }
+
     // =====================================================================
     // Views
     // =====================================================================
+
+    /// @notice Graduation status: start time (0 = pure v1) and the anchor's current weight in bps (0..10000).
+    function graduationStatus(PoolId poolId) external view returns (uint256 start, uint256 weightBps) {
+        start = _anchorState[poolId].graduationStart;
+        weightBps = FeeMath.graduationWeightBps(start, _poolConfig[poolId].graduationDuration, block.timestamp);
+    }
 
     function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
         return Hooks.Permissions({
@@ -188,37 +240,82 @@ contract LPShieldHook is BaseHook, LPShieldConfig {
         }
         (q.fee, q.reason) = FeeMath.computeFee(_feeState[id], cfg, zeroForOne, block.timestamp);
 
+        AnchorState memory st;
+        uint256 weight;
         if (cfg.anchorAlphaBps != 0) {
-            q.anchorOn = true;
-            uint24 v1Fee = q.fee;
-            (uint256 m, uint256 age, bool ok) = _referencePrice(cfg, key);
-            q.ageMs = age;
-
-            // v2 anchor. It can only RAISE the fee: max(v1 fee, anchor fee).
-            if (ok) {
-                (uint160 sqrtP,,,) = poolManager.getSlot0(id);
-                (uint24 af, bool applies) = FeeMath.anchorFee(FeeMath.poolPriceX96(sqrtP), m, zeroForOne, cfg);
-                if (applies && af > q.fee) (q.fee, q.reason, q.anchored) = (af, FeeMath.REASON_ANCHOR, true);
-            }
-            // Same-second floor: later swaps in this direction can't pay less than an earlier anchored one.
-            AnchorState memory st = _anchorState[id];
-            if (st.timestamp == block.timestamp) {
-                uint24 floorFee = zeroForOne ? st.zeroForOne : st.oneForZero;
-                if (floorFee > cfg.maxFee) floorFee = cfg.maxFee; // config may have changed this second
-                if (floorFee > q.fee) (q.fee, q.reason, q.anchored) = (floorFee, FeeMath.REASON_ANCHOR, true);
-            }
-
-            // v2 stale brake: old or missing price -> ramp toward maxFee, or "dead" pricing.
-            (uint24 sf, uint8 level) = FeeMath.staleFee(q.fee, v1Fee, age, ok, cfg);
-            q.staleLevel = level;
-            if (level != FeeMath.STALE_FRESH) {
-                if (level == FeeMath.STALE_DEAD || sf != q.fee) q.reason = FeeMath.REASON_STALE;
-                q.fee = sf;
-                q.anchored = false; // stale fees don't feed the anti-splitting floor
-            }
+            st = _anchorState[id];
+            weight = FeeMath.graduationWeightBps(st.graduationStart, cfg.graduationDuration, block.timestamp);
         }
+        if (weight != 0) _quoteV2(q, key, id, zeroForOne, cfg, st, weight);
         // Belt and braces: never return a fee v4 would reject (>100%) or that blocks exact-output swaps (=100%).
         if (q.fee > PoolConfigLibrary.MAX_FEE) q.fee = PoolConfigLibrary.MAX_FEE;
+    }
+
+    /// @dev v2 part of the quote (anchor, same-second floor, stale brake, graduation blend). Mutates `q`.
+    function _quoteV2(
+        Quote memory q,
+        PoolKey memory key,
+        PoolId id,
+        bool zeroForOne,
+        PoolConfig memory cfg,
+        AnchorState memory st,
+        uint256 weight
+    ) internal view {
+        // Not graduated -> weight 0 -> this isn't called: pure v1, no price read at all.
+        q.anchorOn = true;
+        uint24 v1Fee = q.fee;
+        uint8 v1Reason = q.reason;
+        (uint256 age, bool ok) = _anchorAndFloor(q, key, id, zeroForOne, cfg, st);
+        q.ageMs = age;
+
+        // v2 stale brake: old or missing price -> ramp toward maxFee, or "dead" pricing.
+        (uint24 sf, uint8 level) = FeeMath.staleFee(q.fee, v1Fee, age, ok, cfg);
+        q.staleLevel = level;
+        if (level != FeeMath.STALE_FRESH) {
+            if (level == FeeMath.STALE_DEAD || sf != q.fee) q.reason = FeeMath.REASON_STALE;
+            q.fee = sf;
+            q.anchored = false; // stale fees don't feed the anti-splitting floor
+        }
+
+        // Graduation ramp: blend from v1 (weight 0) to the full v2 fee (weight 100%).
+        if (weight < FeeMath.BPS) {
+            q.fee = FeeMath.blendFee(v1Fee, q.fee, weight, cfg);
+            if (q.fee == v1Fee) {
+                q.reason = v1Reason;
+                q.anchored = false;
+            }
+        }
+    }
+
+    /// @dev Anchor fee (can only RAISE the fee: max(v1, anchor)) and the same-second anti-splitting floor.
+    function _anchorAndFloor(
+        Quote memory q,
+        PoolKey memory key,
+        PoolId id,
+        bool zeroForOne,
+        PoolConfig memory cfg,
+        AnchorState memory st
+    ) internal view returns (uint256 age, bool ok) {
+        uint256 m;
+        (m, age, ok) = _referencePrice(cfg, key);
+        if (ok) {
+            (uint160 sqrtP,,,) = poolManager.getSlot0(id);
+            (uint24 af, bool applies) = FeeMath.anchorFee(FeeMath.poolPriceX96(sqrtP), m, zeroForOne, cfg);
+            if (applies && af > q.fee) {
+                q.fee = af;
+                q.reason = FeeMath.REASON_ANCHOR;
+                q.anchored = true;
+            }
+        }
+        if (st.timestamp == block.timestamp) {
+            uint24 floorFee = zeroForOne ? st.zeroForOne : st.oneForZero;
+            if (floorFee > cfg.maxFee) floorFee = cfg.maxFee; // config may have changed this second
+            if (floorFee > q.fee) {
+                q.fee = floorFee;
+                q.reason = FeeMath.REASON_ANCHOR;
+                q.anchored = true;
+            }
+        }
     }
 
     /// @dev Reference price + its age from the pool's price source. Gas-capped STATICCALL that copies
