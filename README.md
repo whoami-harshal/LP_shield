@@ -85,6 +85,23 @@ blocked unless `CONFIRM_MAINNET=yes` is set.
 Pools start as v1 and graduate to v2 once the token lists on HyperCore. Solidity and viem examples:
 `docs/INTEGRATION.md`. Deploy the helper with `script/12_DeployLaunchpad.s.sol`.
 
+## See it work (local demo, 2 minutes)
+
+```bash
+anvil                                   # terminal 1: local chain
+bash script/demo/run_demo.sh            # terminal 2 (Git Bash): deploys a v2 pool and trades through 5 "acts"
+python -m http.server 8080              # terminal 3: then open the dashboard URL the demo prints
+```
+
+The five acts:
+1. Calm trading: the base fee.
+2. Big trades: the fee rises with volatility.
+3. HyperCore's price jumps: arbitrage bots pay the anchor fee.
+4. The price feed goes stale, then breaks: the stale brake kicks in.
+5. The feed recovers: back to the base fee.
+
+Everything runs on a local chain with a stand-in for the HyperCore feed. No real network is touched.
+
 ## Dashboard
 
 `dashboard/index.html` shows:
