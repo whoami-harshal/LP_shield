@@ -31,3 +31,7 @@ deployments/demo_dashboard_url.txt
 CLAUDE.md
 LP-Shield-Short-Prompts.md
 .claude/
+
+# X / Twitter launch assets (not part of the code)
+x-launch/
+.vercel/
