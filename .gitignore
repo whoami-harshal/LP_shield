@@ -26,3 +26,8 @@ deployments/31337.json
 # Personal drafts (not part of the project)
 propamm-*.md
 deployments/demo_dashboard_url.txt
+
+# Local AI-assistant files (kept on disk, not published)
+CLAUDE.md
+LP-Shield-Short-Prompts.md
+.claude/

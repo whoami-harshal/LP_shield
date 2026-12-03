@@ -1,10 +1,24 @@
-# LP Shield — Test Report (v1, updated in step 6)
+# LP Shield — Test Report
 
-_Generated 2026-11-29 · forge 1.5.1 · solc 0.8.26 · evm cancun_
+_Updated 2026-12-03 · forge 1.5.1 · solc 0.8.26 · evm cancun_
 
-**Result: 94 / 94 tests pass.** No warnings in `forge build`.
+**Result: 201 / 201 Solidity tests pass, plus 13 Python simulator tests.** No warnings in `forge build`.
 
-Step 6 added `test/Security.t.sol` (10 tests) and one invariant. See `docs/SECURITY_REVIEW.md`.
+The detailed sections below were written for v1 (steps 5–6) and are still accurate for v1. Since then,
+the v2 features were added with their own test files:
+
+| Area | File |
+|---|---|
+| HyperCore price source (provisional precompile, every failure mode) | `test/HyperCorePriceSource.t.sol` |
+| Bot detector (anchor fee) and anti-splitting | `test/Anchor.t.sol` |
+| Stale-price brake (fresh / stale / dead / recovery) | `test/Stale.t.sol` |
+| Graduation (every stage) | `test/Graduation.t.sol` |
+| Launchpad kit (presets, access control) | `test/Launchpad.t.sol` |
+| Python simulator == Solidity maths | `test/FeeMathParity.t.sol` |
+| Deploy scripts end to end | `test/Scripts.t.sol` |
+
+The random "try to break it" invariant test (`test/invariant/`) now also switches the bot detector on and
+off, moves and breaks the HyperCore stand-in, and starts or cancels graduation.
 
 > ⚠️ Testing finds bugs, it doesn't prove there are none. This code is **not audited**.
 

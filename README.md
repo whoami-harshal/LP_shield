@@ -1,142 +1,184 @@
 # LP Shield
 
-**A Uniswap v4 dynamic-fee hook for [Elysium](https://elysium.kinetiq.xyz/docs)** (Kinetiq's Arbitrum Orbit
-L2 on Hyperliquid; gas token HYPE). It raises the swap fee when trading looks toxic (fast, volatile price
-moves) and keeps it at a base level when the market is calm, so liquidity providers lose less to
-arbitrage.
+**A fee guard for Uniswap pools on [Elysium](https://elysium.kinetiq.xyz/docs): it charges trading bots more, not regular traders.**
 
-> ## ⚠️ Not audited. Experimental.
-> This code has **not** been reviewed by an external auditor. It has an internal security review
-> (`docs/SECURITY_REVIEW.md`) and a large test suite, but that does not make it safe. **Don't put money
-> into an LP Shield pool that you can't afford to lose.** Not financial advice.
+> ⚠️ **Experimental and not audited.** Nothing here has been reviewed by an external security firm. Don't put
+> money you can't afford to lose into an LP Shield pool. Not financial advice.
 
-## Honest status
+![LP Shield dashboard (demo data)](docs/images/dashboard.png)
+
+---
+
+## The problem, in plain words
+
+On a decentralized exchange like Uniswap, regular people (**liquidity providers**, or "LPs") put their tokens into
+a pool so others can trade. In return they earn a small fee on every trade.
+
+The catch: whenever the price moves on a big exchange (for HYPE, that's **HyperCore**), the pool's price is out
+of date for a moment. **Bots** spot this instantly, buy cheap or sell high against the pool, and keep the
+difference. That profit comes straight out of the LPs' pockets. In the research world this loss has a name:
+LVR, "loss-versus-rebalancing".
+
+A normal pool charges everyone the same fee, so it can't tell a bot from a regular trader.
+
+## What LP Shield does
+
+LP Shield is a small program (a Uniswap v4 **hook**) attached to the pool. It looks at every trade and sets
+the fee **for that trade**:
+
+| Situation | What LP Shield does |
+|---|---|
+| 😌 **Calm market** | Charges the normal fee (e.g. 0.30%). |
+| 🌪️ **Wild market** (big, fast price swings) | Raises the fee step by step: fast-moving traders pay more. |
+| 🤖 **Bot caught** | Checks HyperCore's live price. If a trade pushes the pool *toward* that price, it's almost certainly a bot grabbing an out-of-date price, so **only that trade** pays extra. Regular trades don't. |
+| 🕰️ **HyperCore price is old or missing** | Raises the fee to stay safe, **instead of stopping the pool**. Trading always keeps working. |
+| 🎓 **New token, not on HyperCore yet** | Uses only the calm/wild logic, then switches on the bot detector *gradually* once the token lists on HyperCore ("graduation"). |
+
+Rules it never breaks:
+- it **never blocks a trade**;
+- it **never holds anyone's money**;
+- the fee **always stays between the pool's minimum and maximum**;
+- the bot detector can only **raise** fees, never lower them.
+
+## See it work
+
+These screenshots come from a scripted demo on a local test chain: mock tokens, plus a stand-in for HyperCore's
+price that we move by hand. It's **not a live pool**; it shows every mode in a few minutes:
+
+1. **Calm trading:** fee stays at 0.30%.
+2. **Big trades every few seconds:** fee climbs 0.65% → 2.49%.
+3. **HyperCore's price jumps 2%:** the next bot buy gets caught and pays 1.03%.
+4. **HyperCore's feed gets old, then breaks:** the fee ramps up, and trading never stops.
+5. **Things calm down:** back to 0.30%.
+
+In this demo LPs earned **558.8** (in mock USD) in fees, and **77%** of that came from charging more than the
+normal 0.30% at the right moments.
+
+![Every trade with its fee and the reason it was set](docs/images/dashboard_trades.png)
+
+Run it yourself: [run the demo](#run-the-demo-yourself).
+
+## Does it actually make LPs more money?
+
+We replayed **30 days of real HYPE prices** (Oct 30 – Nov 29 2026) on a simulated $2M pool with bots and regular
+traders:
+
+![Backtest: LP profit vs just holding, 30 days](backtest/out/lp_pnl_v2.png)
+
+| Strategy | LP profit vs just holding the tokens |
+|---|---:|
+| Fixed fee 0.30% | $88.6k |
+| Fixed fee 0.50% (the best fixed fee) | $101.9k |
+| LP Shield v1 (volatility only) | $102.2k |
+| **LP Shield v2 (with the bot detector)** | **$104.9k** |
+
+**The honest reading:**
+- **v1 alone isn't better than simply picking the right fixed fee.**
+- **v2 is better, by about $3k a month on $2M** (~0.2% of the pool), and it does it the right way: bots paid
+  more, regular traders paid the same.
+- **It only works if bots are slower than HyperCore's price feed.** If bots always land first, v2 is slightly
+  *worse* than a fixed fee. That can only be measured once Elysium's HyperCore price feed is live.
+
+Full details: [docs/BACKTEST_V2.md](docs/BACKTEST_V2.md).
+
+## Status
 
 | | |
 |---|---|
-| v1 hook (pool data only) | ✅ built, 100+ tests (unit, fuzz, invariant), internal security review |
-| Backtest | ⚠️ v1 beats a static 0.30% fee, **but a plain static fee at its average level (~0.50%) does as well or better**. See `docs/BACKTEST_V1.md` |
-| Testnet | Uniswap v4 isn't officially on Elysium testnet. Scripts rehearsed on local chains and on a fork of mainnet |
-| Mainnet | **Proposal only**: one small kHYPE/WHYPE pilot pool, waiting for approval (`docs/MAINNET_PILOT.md`) |
-| v2 (HyperCore price anchor) | 🚧 Built and tested against a mock (steps 10–12). Backtest (step 14): **beats the best fixed fee by ~0.2% of the pool/month**, but only if arbitrage trades are slower than the HyperCore feed (`docs/BACKTEST_V2.md`). Waiting for the real precompile (ABI unpublished) to measure that |
+| ✅ Core hook, volatility fee (v1) | Built, 200+ automated tests including randomized "try to break it" tests |
+| ✅ HyperCore bot detector, stale-price brake, graduation (v2) | Built and tested against a stand-in price feed |
+| ✅ Launchpad kit | One call creates a protected pool from a preset (memecoin / tokenized stock / HYPE pair) |
+| ✅ Dashboard | Shows live fees, the reason for each fee, and earnings |
+| ✅ Internal security review | Two real issues found and fixed; see [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
+| ⏳ Real HyperCore price feed | Elysium hasn't published its precompile interface yet; one small function plugs it in |
+| ⏳ Mainnet | Ready to deploy a small pilot pool; not live yet |
+| ⏳ External audit | Needed before any meaningful amount of money |
 
-## How it works (one paragraph)
+---
 
-Every swap moves the pool's price. The hook keeps two running numbers per pool: **volatility** (how fast
-the price has been moving) and **imbalance** (which way). Both fade away with time. Before each swap it
-sets the fee to `baseFee + volMult × volatility (± imbalance)`, clamped to `[minFee, maxFee]`, and emits
-`FeeCharged(poolId, fee, zeroForOne, reasonCode)`. Rules it never breaks:
-- it never makes a swap revert;
-- it never holds tokens;
-- fees always stay inside the pool's bounds;
-- no swap can make a later swap cheaper, only time can (security fix M-1).
+## For developers
 
-**v2 anchor (built, waiting for the HyperCore precompile):** before each swap the hook compares the pool
-price with HyperCore's mid price. A swap that moves the pool *toward* HyperCore's price is arbitrage, so
-it pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`. Other swaps pay the normal v1 fee.
-- The anchor can only **raise** fees, never lower them.
-- A broken or slow price source falls back to v1.
-- Within the same second, splitting one arb into many small swaps doesn't make it cheaper.
-- **Stale brake:** if HyperCore's price is older than `staleSoftMs`, the fee ramps toward `maxFee`.
-  Past `staleHardMs`, or with no price at all, every swap pays `v1 + stalePremium` (or `maxFee`).
-  `StaleModeChanged` is emitted on each change. Trust model: `docs/SECURITY_REVIEW.md` (v2 addendum).
-- **Graduation (launchpad tokens):** a new token has no HyperCore market, so its pool runs pure v1 and doesn't
-  even read a price. Once the token lists on Core, the owner calls `startGraduation(poolId)`. It only works if
-  Core depth ≥ `minCoreDepth` (within `depthBps` of mid) and the price is fresh. Over `graduationDuration` the
-  fee then moves smoothly from the v1 fee to the full v2 fee, never below v1. `cancelGraduation` goes back to
-  v1 instantly. `graduationStatus(poolId)` shows the start time and the current weight.
+### How the fee is worked out
 
-## Repository
+- **v1:** the hook tracks how fast the price has been moving (volatility) and in which direction
+  (imbalance). Both fade away over time. `fee = baseFee + volMult × volatility (± imbalance)`, clamped to the
+  pool's `[minFee, maxFee]`.
+- **v2:** before each swap it compares the pool price with HyperCore's mid price. A swap that moves the pool
+  toward HyperCore's price pays `max(v1 fee, baseFee + anchorAlpha × (gap − deadband))`.
+- **Splitting doesn't help:** within the same second, splitting one bot trade into many small ones doesn't
+  make it cheaper.
+- **Stale brake:** if the price is older than `staleSoftMs`, the fee ramps toward `maxFee`. Past
+  `staleHardMs`, or with no price at all, every swap pays `v1 + stalePremium` (or `maxFee`).
+- **Graduation:** `startGraduation(poolId)` ramps v2 in over `graduationDuration`, but only if HyperCore has
+  enough depth.
+
+Each swap emits `FeeCharged(poolId, fee, zeroForOne, reasonCode)`:
+
+| Code | Meaning |
+|---|---|
+| 0 | Calm: base fee |
+| 1 | Raised by volatility |
+| 2 / 3 | One-sided flow premium / rebalancing discount (never below base) |
+| 4 / 5 | Capped at `maxFee` / raised to `minFee` |
+| 6 | Pool paused by the owner (flat base fee) |
+| 7 | **Bot caught:** the swap closes the gap to HyperCore's price |
+| 8 | **HyperCore price stale or missing** |
+
+Fees are in **pips**: `100` = 0.01%, `3000` = 0.30%.
+
+### Repository
 
 | Path | What |
 |---|---|
 | `src/LPShieldHook.sol` | The hook |
-| `src/LPShieldConfig.sol`, `src/libraries/PoolConfigLibrary.sol` | Owner-set per-pool config, validation |
-| `src/libraries/FeeMath.sol` | The fee maths (pure, never reverts) |
-| `src/interfaces/IPriceSource.sol`, `src/oracles/` | Price-source interface (v1 uses `NullPriceSource`) |
-| `test/` | Unit, fuzz, invariant, security, gas, script and Python-parity tests |
-| `script/` | Deploy scripts: `00`–`05` testnet, `10`–`11` mainnet pilot, `TestnetE2E` rehearsal |
-| `backtest/` | Python simulation (same fee maths as Solidity, parity-tested) |
-| `src/periphery/LPShieldLaunchpad.sol`, `src/libraries/Presets.sol` | Launchpad kit: one-call `createPool` with presets (MEMECOIN, XSTOCK, HYPE_PAIR) |
-| `dashboard/index.html` | Live dashboard (reads events straight from the chain) |
-| `docs/` | `TEST_REPORT`, `SECURITY_REVIEW`, `BACKTEST_V1`, `BACKTEST_V2`, `DEPLOY`, `MAINNET_PILOT`, `PRECOMPILE_SPEC`, `INTEGRATION` |
+| `src/libraries/FeeMath.sol` | All the fee maths (pure, never reverts) |
+| `src/LPShieldConfig.sol`, `src/libraries/PoolConfigLibrary.sol` | Per-pool settings and their validation |
+| `src/oracles/` | Price sources: `HyperCorePriceSource` (v2), `NullPriceSource` (v1) |
+| `src/periphery/LPShieldLaunchpad.sol`, `src/libraries/Presets.sol` | Launchpad kit |
+| `test/` | Unit, fuzz, invariant, security, script and Solidity-vs-Python parity tests |
+| `script/` | Deploy scripts (`00`–`05` testnet, `10`–`12` mainnet & launchpad) and the local demo |
+| `backtest/` | Python simulator using the exact same fee maths |
+| `dashboard/` | The dashboard (a single static page; ready for Vercel) |
+| `docs/` | Security review, backtests, deploy guide, integration guide, precompile spec |
 
-## Quick start
+### Build and test
 
-Needs: [Foundry](https://book.getfoundry.sh) and Git; Python 3.10+ for the backtest.
+Needs [Foundry](https://book.getfoundry.sh) and Git (Python 3.10+ for the backtest).
 
-```powershell
+```bash
 git clone --recursive https://github.com/whoami-harshal/LP_shield.git
-```
-```powershell
+cd LP_shield
 forge build
-```
-```powershell
 forge test
 ```
 
-Deploying: `docs/DEPLOY.md` (testnet) and `docs/MAINNET_PILOT.md` (mainnet). Mainnet transactions are
-blocked unless `CONFIRM_MAINNET=yes` is set.
-
-## For launchpads
-
-`LPShieldLaunchpad` lets an approved launchpad create an LP Shield pool in one call:
-`createPool(tokenA, tokenB, preset, sqrtPriceX96)`. The presets are `MEMECOIN`, `XSTOCK` and `HYPE_PAIR`.
-Pools start as v1 and graduate to v2 once the token lists on HyperCore. Solidity and viem examples:
-`docs/INTEGRATION.md`. Deploy the helper with `script/12_DeployLaunchpad.s.sol`.
-
-## See it work (local demo, 2 minutes)
+### Run the demo yourself
 
 ```bash
-anvil                                   # terminal 1: local chain
-bash script/demo/run_demo.sh            # terminal 2 (Git Bash): deploys a v2 pool and trades through 5 "acts"
-python -m http.server 8080              # terminal 3: then open the dashboard URL the demo prints
+anvil                          # terminal 1: a local test chain
+bash script/demo/run_demo.sh   # terminal 2 (Git Bash on Windows): deploys a v2 pool, trades through the 5 acts
+python -m http.server 8080     # terminal 3: then open the dashboard URL the demo prints
 ```
 
-The five acts:
-1. Calm trading: the base fee.
-2. Big trades: the fee rises with volatility.
-3. HyperCore's price jumps: arbitrage bots pay the anchor fee.
-4. The price feed goes stale, then breaks: the stale brake kicks in.
-5. The feed recovers: back to the base fee.
+Nothing touches a real network.
 
-Everything runs on a local chain with a stand-in for the HyperCore feed. No real network is touched.
+### Dashboard and hosting
 
-## Dashboard
+`dashboard/` is one static page plus its assets, with no build step and no backend. It reads fees straight
+from the chain in your browser.
+- **Demo mode:** with no pool configured, it shows the recorded demo above (clearly labelled).
+- **Live mode:** open **Settings**, or pass `?rpc=...&hook=0x...&pool=0x...&from=<block>`.
 
-`dashboard/index.html` shows:
-- the current fee in both directions;
-- fee per swap over time;
-- why each fee was set (reason codes);
-- fees earned and the extra earned above the base fee;
-- recent swaps;
-- the backtest chart.
+To host it on **Vercel**: *Add New → Project → import this repo → Root Directory: `dashboard` →
+Framework: Other → Deploy.*
 
-It talks to the chain directly from your browser; there's no backend.
+### Deploying, integrating, security
 
-Serve the repo folder (so the backtest image loads):
-```powershell
-python -m http.server 8080
-```
-Then open `http://localhost:8080/dashboard/` and fill in **Settings**: RPC, PoolManager, hook address,
-pool id and start block. Or pass them in the URL:
-`?rpc=...&hook=0x...&pool=0x...&from=<pool creation block>`.
-
-## Fees and reason codes
-
-Fees are in **pips**: `100` = 0.01%, `3000` = 0.30%. Reason codes in `FeeCharged`:
-
-| Code | Meaning |
-|---|---|
-| 0 | Base fee (calm) |
-| 1 | Raised by volatility |
-| 2 | Imbalance premium (swap follows recent one-sided flow) |
-| 3 | Imbalance discount (swap rebalances; never below base) |
-| 4 | Capped at `maxFee` |
-| 5 | Raised to `minFee` |
-| 6 | Pool switched off by owner (flat base fee) |
-| 7 | **v2 anchor:** the swap closes the gap between the pool price and HyperCore's price (arbitrage), so it pays extra |
-| 8 | **v2 stale brake:** HyperCore's price is old or missing, so the fee ramps toward `maxFee`, or "dead" pricing applies |
+- Deploy: [docs/DEPLOY.md](docs/DEPLOY.md) (testnet) and [docs/MAINNET_PILOT.md](docs/MAINNET_PILOT.md)
+  (mainnet, blocked unless `CONFIRM_MAINNET=yes`).
+- Launchpads: [docs/INTEGRATION.md](docs/INTEGRATION.md) (Solidity + viem examples).
+- Security: [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md).
+- HyperCore precompile notes: [docs/PRECOMPILE_SPEC.md](docs/PRECOMPILE_SPEC.md).
 
 ## License
 

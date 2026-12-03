@@ -51,6 +51,10 @@
   .sub { color: var(--text-secondary); margin: 0 0 16px; }
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 8px;
     padding: 10px 14px; margin-bottom: 16px; }
+  .banner.demo { background: var(--surface-1); border-color: var(--series-1); }
+  .intro { margin-bottom: 12px; }
+  .intro ul { margin: 6px 0 0; padding-left: 18px; }
+  .intro li { margin: 3px 0; }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
   .grid { display: grid; gap: 12px; }
   .kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: 12px; }
@@ -95,8 +99,25 @@
   <h1>LP Shield dashboard</h1>
   <p class="sub" id="subtitle">Dynamic-fee hook on Elysium: fees read live from on-chain events.</p>
 
+  <div class="card intro">
+    <strong>What is this?</strong> LP Shield is a "fee guard" for Uniswap v4 pools on Elysium. People who put money in a
+    pool (liquidity providers) lose money to trading bots that grab out-of-date prices. LP Shield changes the trading fee
+    on every swap:
+    <ul>
+      <li><strong>Calm market</strong>: normal fee.</li>
+      <li><strong>Wild market</strong>: higher fee, so fast traders pay more.</li>
+      <li><strong>Bot caught</strong>: if a trade pushes the pool toward the real price on HyperCore, it's almost certainly a
+        bot grabbing a stale price, so only that trade pays extra.</li>
+      <li><strong>Price feed stale</strong>: the fee goes up instead of the pool stopping.</li>
+    </ul>
+  </div>
+
+  <div class="banner demo" id="demoBanner" hidden><strong>Demo data.</strong> These 26 trades were recorded on a local
+    test chain with mock tokens and a stand-in HyperCore price, to show every fee mode. They are <em>not</em> a live pool.
+    <a href="?live=1">Use live data</a></div>
+
   <div class="banner"><strong>Not audited.</strong> LP Shield is experimental software. Only use small amounts
-    you can afford to lose. The backtest found v1 performs about the same as a well-chosen static fee.</div>
+    you can afford to lose.</div>
 
   <details class="card" id="settings" style="margin-bottom:12px">
     <summary>Settings: network, hook and pool</summary>
@@ -140,11 +161,12 @@
   </div>
 
   <div class="card">
-    <h2>Backtest (30 days of HYPE, simulated)</h2>
-    <p class="muted" style="margin-top:0">LP Shield v1 beat a static 0.30% fee, but a plain static fee at its average level (≈0.50%) did
-      as well or better. Details: <a href="../docs/BACKTEST_V1.md">docs/BACKTEST_V1.md</a>,
-      <a href="../backtest/out/summary.md">backtest/out/summary.md</a>.</p>
-    <img class="backtest" src="../backtest/out/lp_pnl.png" alt="Backtest: LP profit vs holding for static 0.30%, static 1%, static 0.50% and LP Shield v1 over 30 days">
+    <h2>Backtest (30 days of real HYPE prices, simulated)</h2>
+    <p class="muted" style="margin-top:0">On a simulated $2M pool, LP Shield v2 (red) earned LPs about <strong>$3k more per
+      month</strong> than the best fixed fee (0.50%, green dashed): roughly +0.2% of the pool. Bots paid more; normal traders
+      paid about the same. Honest caveats: it's a simulation, and the edge only holds if bots are slower than the HyperCore
+      price feed. That gets measured once the feed is live. v1 alone was no better than a fixed 0.50% fee.</p>
+    <img class="backtest" src="assets/backtest_v2.png" alt="Backtest chart: LP profit vs holding over 30 days for fixed 0.30%, fixed 0.50%, LP Shield v1 and LP Shield v2">
   </div>
 
   <footer>Data: PoolManager <code>Swap</code> events + LP Shield <code>FeeCharged</code> events, read directly from the RPC.
@@ -167,10 +189,14 @@ const TOPIC_FEE_CHARGED = "0xfadaf0e548cdf9c8cf471db47d061022f1b7c7b69a02f428be5
 const TOPIC_SWAP = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f";
 const TOPIC_INIT = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438";
 const SEL_PREVIEW = "0xd0a4d11b", SEL_CONFIG = "0x037aadbe", SEL_SYMBOL = "0x95d89b41", SEL_DECIMALS = "0x313ce567";
-const REASONS = ["Base (calm)", "Volatile", "Imbalance premium", "Imbalance discount", "Capped at max", "Capped at min", "Pool disabled", "Anchor: arbitrage (v2)", "Stale price (v2)"];
+const REASONS = ["Calm (base fee)", "Market moving", "One-sided flow", "Rebalancing discount", "Capped at max", "Raised to min",
+  "Pool paused", "Bot caught (v2)", "HyperCore price stale (v2)"];
 const Q96 = 2n ** 96n;
 
 const params = new URLSearchParams(location.search);
+// Demo mode: ?demo=1, or a first visit with no pool configured (e.g. the hosted page). ?live=1 forces live mode.
+let DEMO = params.get("demo") === "1"
+  || (params.get("live") !== "1" && !params.get("hook") && !localStorage.getItem("lps.hook"));
 const cfg = {};
 for (const k of Object.keys(DEFAULTS)) cfg[k] = (params.get(k) ?? localStorage.getItem("lps." + k) ?? DEFAULTS[k]).trim();
 
@@ -182,6 +208,7 @@ form.addEventListener("submit", (e) => {
   for (const k of Object.keys(DEFAULTS)) { cfg[k] = form.elements[k].value.trim(); localStorage.setItem("lps." + k, cfg[k]); }
   const q = new URLSearchParams(); for (const k of Object.keys(DEFAULTS)) if (cfg[k]) q.set(k, cfg[k]);
   history.replaceState(null, "", "?" + q.toString());
+  DEMO = false;
   load();
 });
 
@@ -241,6 +268,15 @@ function setStatus(msg, isErr = false) { const el = $("status"); el.textContent 
 let loading = false;
 async function load() {
   if (loading) return;
+  $("demoBanner").hidden = !DEMO;
+  if (DEMO) {
+    try {
+      const d = await (await fetch("demo-data.json")).json();
+      render(d);
+      setStatus(`Demo data · ${d.swaps.length} recorded swaps · local test chain`);
+    } catch (e) { setStatus("Could not load demo-data.json: " + e.message, true); }
+    return;
+  }
   if (!cfg.hook || !cfg.pool) { $("settings").open = true; setStatus("Enter the hook address and pool id in Settings, then Load."); return; }
   loading = true;
   try {
@@ -332,7 +368,8 @@ let lastData = null;
 function render(d) {
   lastData = d;
   const { config, fee0, fee1, tokens, swaps } = d;
-  $("subtitle").textContent = `${tokens.s0} / ${tokens.s1} · hook ${short(cfg.hook)} · pool ${short(cfg.pool)}`;
+  $("subtitle").textContent = DEMO ? `${tokens.s0} / ${tokens.s1} · demo pool on a local test chain`
+    : `${tokens.s0} / ${tokens.s1} · hook ${short(cfg.hook)} · pool ${short(cfg.pool)}`;
   const earned = swaps.reduce((a, x) => a + x.earned, 0), extra = swaps.reduce((a, x) => a + x.extra, 0);
   const vol = swaps.reduce((a, x) => a + x.valueIn1, 0);
   const kpi = (label, value, note) => `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note}</div></div>`;
@@ -342,7 +379,7 @@ function render(d) {
     kpi("Base / max fee", `${pct(config.base)}`, `max ${pct(config.max)} · ${config.enabled ? "enabled" : "DISABLED"}`),
     kpi("Swaps", swaps.length.toLocaleString(), `volume ${fmt(vol, 2)} ${tokens.s1}`),
     kpi("Fees earned by LPs", fmt(earned), tokens.s1),
-    kpi("Extra vs base fee", (extra >= 0 ? "+" : "") + fmt(extra), `${tokens.s1}${earned ? ` · ${Math.round(extra / earned * 100)}% of fees` : ""}`),
+    kpi("Extra earned above the normal fee", (extra >= 0 ? "+" : "") + fmt(extra), `${tokens.s1}${earned ? ` · ${Math.round(extra / earned * 100)}% of fees` : ""}`),
   ].join("");
   requestAnimationFrame(() => drawFeeChart(swaps, config));
   drawReasons(swaps);
@@ -351,7 +388,7 @@ function render(d) {
     <td class="num">${fmt(x.amtIn)} ${x.zeroForOne ? tokens.s0 : tokens.s1}</td>
     <td class="num">${pct(x.fee)}</td><td>${x.reason == null ? "-" : REASONS[x.reason]}</td>
     <td class="num">${fmt(x.earned, 6)}</td><td class="num">${(x.extra >= 0 ? "+" : "") + fmt(x.extra, 6)}</td>
-    <td><a href="${cfg.explorer}/tx/${x.tx}" target="_blank" rel="noopener">${short(x.tx)}</a></td></tr>`).join("");
+    <td>${DEMO ? short(x.tx) : `<a href="${cfg.explorer}/tx/${x.tx}" target="_blank" rel="noopener">${short(x.tx)}</a>`}</td></tr>`).join("");
   $("swaps").querySelector("tbody").innerHTML = rows || `<tr><td colspan="8" class="muted">No swaps in this block range yet.</td></tr>`;
 }
 
@@ -407,7 +444,7 @@ new ResizeObserver(() => {
   clearTimeout(window.__rz);
   window.__rz = setTimeout(() => lastData && drawFeeChart(lastData.swaps, lastData.config), 100);
 }).observe($("feeChartWrap"));
-setInterval(() => { if ($("auto").checked) load(); }, 60000);
+setInterval(() => { if (!DEMO && $("auto").checked) load(); }, 60000);
 load();
 </script>
 </body>
